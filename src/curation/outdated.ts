@@ -1,0 +1,212 @@
+// What `outdated` reports, from the source cache only (no network). Every change is classified
+// with fixed rules, so that only some need reading:
+//   ready    a text-only change of a skill (or a newer commit that leaves it as it is), or a newer
+//            server version
+//   review   new code in a skill (a non-Markdown file), a license file, an upstream description that
+//            adapt.json replaces (or one that cannot be read from the cache), or an imported version
+//            that is no longer in the cache
+//   blocked  the store's copy has local edits
+//   kept     removed upstream; nothing to apply
+import { Clock, Effect, FileSystem, Option, Path } from "effect"
+import { cachedSource, readNpmCache, VENDOR_INSTALLERS } from "../acquisition/cache.ts"
+import type { NpmCache } from "../acquisition/cache.ts"
+import { changedPaths, fileAt, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
+import { treeHash } from "../acquisition/tree-hash.ts"
+import type { UpstreamPart } from "../store/schema.ts"
+import { frontmatter } from "../store/frontmatter.ts"
+import { Store } from "../store/store.ts"
+import { catalogFacts } from "./catalog.ts"
+
+const short = (sha: string) => sha.slice(0, 7)
+const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
+const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".")
+const LICENSE_RE = /(^|\/)(LICEN[CS]E|COPYING|NOTICE)([.-][^/]*)?$/i
+
+export type Class = "ready" | "review" | "blocked" | "kept" | "current"
+
+export interface SkillRow {
+  readonly kind: "skill"
+  readonly plugin: string
+  readonly part: string
+  readonly source: string
+  readonly commit: string
+  readonly latest: string
+  readonly upstream: "current" | "no-base" | "removed" | "unchanged" | "changed"
+  readonly local: "missing" | "unchanged" | "changed"
+  readonly adaptStale?: ReadonlyArray<string>
+  /** adapt.json keys whose upstream description could not be read from the cache. */
+  readonly adaptUnreadable?: ReadonlyArray<string>
+  readonly codeChanged?: ReadonlyArray<string>
+  readonly licenseChanged?: ReadonlyArray<string>
+  readonly needsReview: boolean
+  readonly class: Class
+}
+export interface SourceRow { readonly kind: "source"; readonly source: string; readonly state: "not-fetched" }
+export interface ServerRow {
+  readonly kind: "server"
+  readonly id: string
+  readonly package: string
+  readonly pinned: string
+  readonly latest: string | null
+  readonly latestAgeDays: number | null
+  readonly state: "unknown" | "current" | "newer"
+  readonly class: "unknown" | "current" | "ready"
+}
+export interface CatalogRow {
+  readonly kind: "catalog"
+  readonly source: string
+  readonly reviewed?: string
+  readonly latest?: string
+  readonly scope?: string
+  readonly state: "no-entry" | "no-commit" | "no-base" | "current" | "unchanged" | "newer"
+  readonly added?: ReadonlyArray<string>
+  readonly removed?: ReadonlyArray<string>
+  readonly changed?: ReadonlyArray<string>
+  readonly license?: ReadonlyArray<string>
+  readonly otherFiles?: number
+}
+export interface AdapterRow {
+  readonly kind: "adapter"
+  readonly source: string
+  readonly package: string
+  readonly readVersion: string
+  readonly latest: string | null
+  readonly state: "unknown" | "current" | "newer"
+}
+export type Row = SkillRow | SourceRow | ServerRow | CatalogRow | AdapterRow
+
+const upstreamState = Effect.fnUntraced(function*(repo: string, part: UpstreamPart, head: string) {
+  if (part.commit === head) return "current" as const
+  if (!(yield* objectExists(repo, `${part.commit}^{commit}`))) return "no-base" as const
+  const after = yield* objectId(repo, head, part.path)
+  if (Option.isNone(after)) return "removed" as const
+  // Trees are content-addressed: the same id means the same files. Needs no file contents.
+  const before = yield* objectId(repo, part.commit, part.path)
+  return Option.isSome(before) && before.value === after.value ? "unchanged" as const : "changed" as const
+})
+
+const upstreamDescription = Effect.fnUntraced(function*(repo: string, part: UpstreamPart, commit: string) {
+  const text = yield* fileAt(repo, commit, `${part.path}/SKILL.md`)
+  return Option.map(text, (t) => frontmatter(t).description ?? "")
+})
+
+const partStatus = Effect.fnUntraced(function*(repo: string, head: string, plugin: string, part: UpstreamPart) {
+  const store = yield* Store
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const dir = path.join(store.root, "plugins", plugin, part.local)
+  const exists = yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false))
+  const upstream = yield* upstreamState(repo, part, head)
+  const local = !exists ? "missing" as const : (yield* treeHash(dir).pipe(Effect.orElseSucceed(() => ""))) === part.hash ? "unchanged" as const : "changed" as const
+  const extra: { adaptStale?: Array<string>; adaptUnreadable?: Array<string>; codeChanged?: Array<string>; licenseChanged?: Array<string> } = {}
+  if (upstream === "changed") {
+    // adapt.json replaces this skill's description or summary: a change of purpose upstream would stay hidden.
+    const adapt = yield* store.adapt(plugin)
+    const keys = (["descriptions", "shorts"] as const).filter((k) => adapt[k][basename(part.local)])
+    if (keys.length) {
+      const before = yield* upstreamDescription(repo, part, part.commit), after = yield* upstreamDescription(repo, part, head)
+      if (Option.isNone(before) || Option.isNone(after)) extra.adaptUnreadable = keys
+      else if (before.value !== after.value) extra.adaptStale = keys
+    }
+    const files = yield* changedPaths(repo, part.commit, head)
+    if (Option.isSome(files)) {
+      const above = (f: string) => { const d = dirname(f); return d === "." || part.path.startsWith(d + "/") }
+      const code = files.value.filter((f) => f.startsWith(part.path + "/") && !/\.md$/i.test(f)).map((f) => f.slice(part.path.length + 1))
+      const license = files.value.filter((f) => LICENSE_RE.test(f) && (f.startsWith(part.path + "/") || above(f)))
+      if (code.length) extra.codeChanged = code
+      if (license.length) extra.licenseChanged = license
+    }
+  }
+  const needsReview = upstream === "no-base" || Boolean(extra.codeChanged || extra.licenseChanged || extra.adaptStale || extra.adaptUnreadable)
+  const cls: Class = upstream === "current" ? "current"
+    : upstream === "removed" ? "kept"
+    : upstream === "unchanged" ? "ready"
+    : local !== "unchanged" ? "blocked"
+    : needsReview ? "review" : "ready"
+  return {
+    kind: "skill", plugin, part: part.local, source: part.source, commit: short(part.commit), latest: short(head),
+    upstream, local, ...extra, needsReview, class: cls
+  } satisfies SkillRow
+})
+
+/** The catalog describes a source at its reviewed commit: what changed upstream since then. */
+const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, head: string, catalog: string) {
+  const row = { kind: "catalog" as const, source: id }
+  const entry = catalogFacts(catalog, id)
+  if (!entry) return { ...row, state: "no-entry" } satisfies CatalogRow
+  if (!entry.reviewedCommit) return { ...row, state: "no-commit" } satisfies CatalogRow
+  const base = yield* resolveCommit(repo, entry.reviewedCommit)
+  if (Option.isNone(base)) return { ...row, reviewed: entry.reviewedCommit, state: "no-base" } satisfies CatalogRow
+  const at = { ...row, reviewed: short(base.value), latest: short(head) }
+  if (base.value === head) return { ...at, state: "current" } satisfies CatalogRow
+  const scope = entry.scope
+  const inScope = (f: string) => !scope || f.startsWith(scope + "/")
+  const above = (f: string) => { const d = dirname(f); return d === "." || (scope ?? "").startsWith(d + "/") }
+  const skillDirs = (files: ReadonlyArray<string>) => new Set(files.filter((f) => inScope(f) && /(^|\/)SKILL\.md$/.test(f)).map(dirname))
+  const before = skillDirs(yield* listFiles(repo, base.value)), after = skillDirs(yield* listFiles(repo, head))
+  const dirs = [...new Set([...before, ...after])].sort((a, b) => b.length - a.length)
+  const all = Option.getOrElse(yield* changedPaths(repo, base.value, head), () => [] as Array<string>)
+  const license = all.filter((f) => LICENSE_RE.test(f) && (inScope(f) || above(f)))
+  const files = all.filter(inScope)
+  const changed = new Set<string>()
+  let other = 0
+  for (const f of files) {
+    const d = dirs.find((x) => x === "." || f.startsWith(x + "/"))
+    if (!d) other++
+    else if (before.has(d) && after.has(d)) changed.add(d)
+  }
+  return {
+    ...at, ...(scope && { scope }), state: files.length || license.length ? "newer" : "unchanged",
+    added: [...after].filter((d) => !before.has(d)).sort(), removed: [...before].filter((d) => !after.has(d)).sort(),
+    changed: [...changed].sort(), license, otherFiles: other
+  } satisfies CatalogRow
+})
+
+const PIN_RE = /^(@?[a-z0-9][\w.-]*(?:\/[\w.-]+)?)@(\d[\w.+-]*)$/i
+
+const serverStatus = (pin: { id: string; package: string; pinned: string }, cache: NpmCache, now: number): ServerRow => {
+  const c = cache[pin.package]
+  const published = c?.published
+  const latestAgeDays = published ? Math.floor((now - Date.parse(published)) / 86400000) : null
+  const state = !c ? "unknown" : c.latest === pin.pinned ? "current" : "newer"
+  return { kind: "server", id: pin.id, package: pin.package, pinned: pin.pinned, latest: c?.latest ?? null, latestAgeDays, state, class: state === "newer" ? "ready" : state }
+}
+
+export const outdatedRows = Effect.fn("outdatedRows")(function*() {
+  const store = yield* Store
+  const sources = yield* store.sources
+  const rows: Array<Row> = []
+  const at = new Map<string, { repo: string; head: string }>()
+  for (const [id, src] of Object.entries(sources)) {
+    const r = yield* cachedSource(id, src)
+    if (Option.isSome(r)) at.set(id, r.value)
+    else rows.push({ kind: "source", source: id, state: "not-fetched" })
+  }
+  for (const plugin of yield* store.pluginNames) {
+    for (const part of (yield* store.upstream(plugin)).parts) {
+      const r = at.get(part.source)
+      if (r) rows.push(yield* partStatus(r.repo, r.head, plugin, part))
+    }
+  }
+  const catalog = Option.getOrElse(yield* store.catalog, () => "")
+  for (const id of Object.keys(sources)) {
+    const r = at.get(id)
+    if (r) rows.push(yield* catalogFreshness(id, r.repo, r.head, catalog))
+  }
+  const cache = yield* readNpmCache
+  const now = yield* Clock.currentTimeMillis
+  for (const def of yield* store.servers) {
+    if (def.server.type !== "stdio") continue
+    for (const a of def.server.args ?? []) {
+      const m = a.match(PIN_RE)
+      if (m) rows.push(serverStatus({ id: def.name, package: m[1]!, pinned: m[2]! }, cache, now))
+    }
+  }
+  for (const [id, src] of Object.entries(sources)) {
+    const inst = src.api ? VENDOR_INSTALLERS[src.api] : undefined
+    if (!inst) continue
+    const latest = cache[inst.package]?.latest ?? null
+    rows.push({ kind: "adapter", source: id, package: inst.package, readVersion: inst.version, latest, state: !latest ? "unknown" : latest === inst.version ? "current" : "newer" })
+  }
+  return rows
+})

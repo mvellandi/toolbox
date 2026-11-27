@@ -17,14 +17,14 @@ export const tbx = (args: Array<string>, env: Record<string, string> = {}): Resu
 }
 
 /** The legacy CLI takes its store from its own location, so it runs from a copy in `store/bin/`. */
-export const legacy = (args: Array<string>, store?: string): Result => {
+export const legacy = (args: Array<string>, store?: string, env: Record<string, string> = {}): Result => {
   let bin = LEGACY!
   if (store) {
     bin = path.join(store, "bin", "toolbox.mjs")
     fs.mkdirSync(path.dirname(bin), { recursive: true })
     fs.copyFileSync(LEGACY!, bin)
   }
-  const r = spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" })
+  const r = spawnSync(process.execPath, [bin, ...args], { encoding: "utf8", env: { ...process.env, ...env } })
   // The command is now `tbx`; hints in messages name it.
   return { status: r.status, stdout: r.stdout.replaceAll("`toolbox ", "`tbx "), stderr: r.stderr }
 }
