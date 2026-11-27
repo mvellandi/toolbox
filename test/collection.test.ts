@@ -48,9 +48,12 @@ function legacyStore() {
 
 test("collection migrate: writes the format, builds every part exact, keeps the old store", () => {
   const { root, up, commit, store, env } = legacyStore()
+  write(store, { "config.json": { reviewer: { model: "some/model", thinking: "low" } } })
   const before = files(store)
   const coll = path.join(root, "coll")
-  const r = tbx(["collection", "migrate", "--from", store, "--to", coll, "--name", "Test toolboxes"], env)
+  const r = tbx(["collection", "migrate", "--from", store, "--to", coll, "--name", "Test toolboxes"], { ...env, XDG_CONFIG_HOME: path.join(root, "config") })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "config/toolbox/config.json"), "utf8")), { reviewer: { model: "some/model", thinking: "low" } })
+  assert.match(r.stdout, /The store's reviewer setting is now in .*config\/toolbox\/config\.json \(per user\)\./)
   assert.equal(r.status, 0, r.stderr + r.stdout)
   assert.match(r.stdout, /2 plugins with recipes; authored plugins copied as folders: own/)
   assert.match(r.stdout, /1 toolboxes, 1 servers, 1 sources/)

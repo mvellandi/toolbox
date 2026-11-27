@@ -1,0 +1,298 @@
+// `tbx update` (fetch every source and npm version, then report) and `tbx upgrade` (apply what
+// changed upstream to a collection's recipes). Upgrade never pushes; it commits when the
+// collection is a git repository, and says how to undo.
+import { createInterface } from "node:readline/promises"
+import { Console, Effect, FileSystem, Option, Path } from "effect"
+import { Argument, Command, Flag } from "effect/cli"
+import { cachedSource } from "../acquisition/cache.ts"
+import { readFolder } from "../acquisition/folder.ts"
+import { Git, objectId } from "../acquisition/git.ts"
+import { refreshNpm } from "../acquisition/npm.ts"
+import { Secrets } from "../acquisition/secrets.ts"
+import { describe } from "../curation/build.ts"
+import { collectionStore, EditRefused, sourceHead } from "../curation/edit.ts"
+import type { ServerRow, SkillRow } from "../curation/outdated.ts"
+import { installers, outdatedRows, serverPins } from "../curation/outdated.ts"
+import { Reviewer } from "../curation/reviewer.ts"
+import type { Verdict } from "../curation/reviewer.ts"
+import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
+import type { Write } from "../curation/settle.ts"
+import type { Recipe } from "../store/recipe.ts"
+import { lastSegment } from "../store/recipe.ts"
+import { collectionRoot, Store } from "../store/store.ts"
+import { serverNote, skillNotes, summary } from "./outdated.ts"
+import { json, store } from "./shared.ts"
+
+const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) =>
+  effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer), Effect.provide(Reviewer.layer))
+
+/** Fetches each source; a source that cannot be fetched is reported, the others go on. */
+const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>) {
+  const failures: Array<string> = []
+  for (const id of ids) {
+    yield* sourceHead(id, true).pipe(Effect.asVoid, Effect.catch((e) => Effect.sync(() => void failures.push(describe(e)))))
+  }
+  return failures
+})
+
+export const update = Command.make(
+  "update",
+  { json, store },
+  Effect.fn("update")(function*({ json }) {
+    const s = yield* Store
+    const ids = Object.keys(yield* s.sources)
+    const failures = yield* fetchSources(ids)
+    const pins = yield* serverPins
+    yield* refreshNpm([...pins.map((p) => p.package), ...(yield* installers).map((i) => i.package)])
+    const rows = yield* outdatedRows()
+    if (json) {
+      yield* Console.log(JSON.stringify(rows, null, 2))
+    } else {
+      yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
+      for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
+      yield* Console.log(summary(rows))
+    }
+  }, (effect, { store }) => provide(effect, store))
+).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
+
+type Item = (SkillRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
+
+const ask = (question: string) =>
+  Effect.promise(async () => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      return (await rl.question(question)).trim().toLowerCase()
+    } finally {
+      rl.close()
+    }
+  })
+
+export const upgrade = Command.make(
+  "upgrade",
+  {
+    names: Argument.String("plugin-or-server").pipe(Argument.withDescription("Plugins or servers to upgrade (default: all)"), Argument.variadic()),
+    reviewed: Flag.Boolean("reviewed").pipe(Flag.withDescription("Also apply what needs review (after you read it)"), Flag.withDefault(false)),
+    review: Flag.Boolean("review").pipe(Flag.withDescription("Let the configured model reviewer read what needs review"), Flag.withDefault(false)),
+    preview: Flag.Boolean("preview").pipe(Flag.withDescription("Show what would be applied; change nothing"), Flag.withDefault(false)),
+    diff: Flag.Boolean("diff").pipe(Flag.withDescription("Show the upstream diffs"), Flag.withDefault(false)),
+    yes: Flag.Boolean("yes").pipe(Flag.withDescription("Apply without asking (after the user approved)"), Flag.withDefault(false)),
+    noCommit: Flag.Boolean("no-commit").pipe(Flag.withDescription("Leave the changes uncommitted"), Flag.withDefault(false)),
+    store
+  },
+  Effect.fn("upgrade")(function*({ names, reviewed, review, preview, diff, yes, noCommit }) {
+    const s = yield* collectionStore
+    const git = yield* Git
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const all = yield* s.recipes
+    const pins = yield* serverPins
+    for (const n of names) {
+      if (!all.some((r) => r.plugin === n) && !pins.some((p) => p.id === n)) {
+        return yield* new EditRefused({ reason: `${n} is neither a plugin with a recipe nor a pinned server (servers/<id>.json)` })
+      }
+    }
+    const tPlugins = names.length ? all.filter((r) => names.includes(r.plugin)) : all
+    const tPins = names.length ? pins.filter((p) => names.includes(p.id)) : pins
+
+    // Uncommitted changes in what upgrade would change and commit stop it.
+    const isGit = yield* fs.exists(path.join(s.root, ".git"))
+    const commit = isGit && !noCommit && !preview
+    const dirty = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3))
+    const dirtyTargets = commit ? dirty.filter((f) => tPlugins.some((r) => f.startsWith(`plugins/${r.plugin}/`)) || f.startsWith("servers/")) : []
+    if (dirtyTargets.length) {
+      return yield* new EditRefused({ reason: `uncommitted changes in what upgrade would change and commit:\n  ${dirtyTargets.join("\n  ")}\nCommit or stash them first (or pass --no-commit).` })
+    }
+
+    // Like `brew upgrade`, fetch first.
+    const sources = new Set(tPlugins.flatMap((r) => r.recipe.parts.map((p) => p.source)))
+    const failures = yield* fetchSources(sources)
+    for (const f of failures) yield* Console.log(`not fetched: ${f}`)
+    yield* refreshNpm(tPins.map((p) => p.package))
+    const rows = yield* outdatedRows()
+    const items: Array<Item> = []
+    for (const r of rows) {
+      if (r.kind === "skill" && tPlugins.some((t) => t.plugin === r.plugin) && r.class !== "current") items.push({ ...r })
+      if (r.kind === "server" && r.state === "newer") {
+        const pin = tPins.find((p) => p.id === r.id && p.package === r.package)
+        if (pin) items.push({ ...r, arg: pin.arg })
+      }
+    }
+    if (!items.length) {
+      yield* Console.log(`Up to date: ${names.length ? names.join(", ") : "every imported skill and pinned server"}.`)
+      return
+    }
+
+    const heads = new Map<string, { repo: string; head: string }>()
+    for (const id of sources) {
+      const src = (yield* s.sources)[id]
+      const h = src ? yield* cachedSource(id, src) : Option.none()
+      if (Option.isSome(h)) heads.set(id, h.value)
+    }
+    const partOf = (i: SkillRow) => all.find((r) => r.plugin === i.plugin)!.recipe.parts.find((p) => p.to === i.part)!
+    // The files of both versions, so that diffs can be shown (a blobless cache lacks them).
+    const diffOf = Effect.fnUntraced(function*(i: SkillRow, file?: string) {
+      const part = partOf(i), at = heads.get(i.source)!
+      yield* readFolder(at.repo, part.revision, part.path, { fetch: true }).pipe(Effect.ignore)
+      yield* readFolder(at.repo, at.head, part.path, { fetch: true }).pipe(Effect.ignore)
+      return (yield* git.run(at.repo, ["diff", part.revision, at.head, "--", file ?? part.path])).stdout
+    })
+
+    // --review: the reviewer reads what needs review; what it recommends counts as reviewed.
+    if (review && !reviewed) {
+      const toReview = items.filter((i): i is SkillRow & Item => i.kind === "skill" && i.needsReview && i.class !== "kept" && heads.has(i.source))
+      if (toReview.length) {
+        const out = ["# Upstream changes to review", ""]
+        const clip = (t: string) => (t.length > 60000 ? `${t.slice(0, 60000)}\n[... ${t.length - 60000} more characters not shown]` : t)
+        const block = (title: string, text: string) => out.push(`### ${title}`, "<<<UNTRUSTED", clip(text.trimEnd()), "UNTRUSTED>>>", "")
+        for (const i of toReview) {
+          const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
+          out.push(`## Item ${i.plugin}/${i.part}`, `Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ")}.`, "")
+          for (const f of i.codeChanged ?? []) block(`Changed file ${f} (diff)`, yield* diffOf(i, `${part.path}/${f}`))
+          for (const f of i.licenseChanged ?? []) block(`License file ${f} (diff)`, yield* diffOf(i, f))
+          if (i.adaptStale) {
+            block("Upstream SKILL.md (diff)", yield* diffOf(i, `${part.path}/SKILL.md`))
+            out.push("### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, "")
+          }
+          if (i.upstream === "no-base") out.push("The imported version is no longer in the cache, so no diff can be shown: hold.", "")
+        }
+        const reviewer = yield* Reviewer
+        const answer = yield* reviewer.review(out.join("\n"))
+        yield* Console.log(`\nReviewer (${answer.label}) read ${toReview.length} item(s).`)
+        if ("problem" in answer) yield* Console.log(`${answer.problem}\nNothing from the review is applied.`)
+        else {
+          for (const i of toReview) {
+            const v: Verdict | undefined = answer.verdicts.get(`${i.plugin}/${i.part}`)
+            if (!v) {
+              yield* Console.log(`\n${i.plugin}/${i.part}: no verdict; held.`)
+              continue
+            }
+            i.recommended = v.recommendation === "apply"
+            if (i.recommended && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
+            yield* Console.log(`\n${i.plugin}/${i.part}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}\n  ${v.summary ?? ""}`)
+            for (const risk of v.risks ?? []) yield* Console.log(`  risk: ${risk}`)
+            if (i.proposal?.description) yield* Console.log(`  new description: ${i.proposal.description}`)
+            if (i.proposal?.short) yield* Console.log(`  new short: ${i.proposal.short}`)
+          }
+        }
+      }
+    }
+
+    const willApply = (i: Item) =>
+      i.kind === "server"
+        ? i.class === "ready" || (i.class === "review" && reviewed)
+        : (i.class === "ready" || i.class === "review") && heads.has(i.source) && (!i.needsReview || reviewed || i.recommended === true)
+    const title = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : `${i.plugin}/${i.part}`)
+    const what = (i: Item) => (i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`)
+    const notes = (i: Item) => (i.kind === "server" ? serverNote(i) : skillNotes(i).join("; "))
+    const groups = { ready: "Ready", review: "Needs review (applied with --reviewed)", kept: "Kept" } as const
+    for (const c of ["ready", "review", "kept"] as const) {
+      const group = items.filter((i) => i.class === c)
+      if (!group.length) continue
+      yield* Console.log(`\n${groups[c]}:`)
+      for (const i of group) yield* Console.log(`  ${willApply(i) ? "+" : " "} ${title(i)}  ${what(i)}  ${notes(i)}`)
+    }
+    if (diff) {
+      for (const i of items) {
+        if (i.kind === "skill" && i.upstream === "changed" && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* diffOf(i)).trimEnd()}`)
+        if (i.kind === "server") yield* Console.log(`\n== ${title(i)}: ${what(i)}: versions and release notes: https://www.npmjs.com/package/${i.package}?activeTab=versions`)
+      }
+    }
+
+    const apply = items.filter(willApply)
+    if (!apply.length) {
+      const hint = items.some((i) => i.class === "review")
+        ? " To go on: let the reviewer read them (`tbx upgrade --review`), or read them yourself (`tbx upgrade --preview --diff`), then `tbx upgrade --reviewed`."
+        : ""
+      yield* Console.log(`\nNothing to apply.${hint}`)
+      return
+    }
+    if (preview) {
+      yield* Console.log(`\nPreview only: ${apply.length} change(s) marked + would be applied; nothing was changed.`)
+      return
+    }
+    if (!yes) {
+      if (!process.stdin.isTTY) {
+        yield* Console.log("\nNot applied: no terminal to confirm. After the user approves, rerun with --yes.")
+        return
+      }
+      if (!["y", "yes"].includes(yield* ask(`\nApply the ${apply.length} change(s) marked +${commit ? " and commit them" : ""}? [y/N] `))) {
+        yield* Console.log("Nothing changed.")
+        return
+      }
+    }
+
+    // Skills: the part moves to the newest revision (and its tree id); settle rebuilds and bumps.
+    const report: Array<string> = []
+    let next = [...all]
+    const touched = new Set<string>()
+    for (const i of apply) {
+      if (i.kind !== "skill") continue
+      const at = heads.get(i.source)!
+      const r = next.find((x) => x.plugin === i.plugin)!
+      const tree = yield* objectId(at.repo, at.head, partOf(i).path)
+      if (Option.isNone(tree)) continue
+      const name = lastSegment(i.part)
+      const recipe: Recipe = {
+        ...r.recipe,
+        parts: r.recipe.parts.map((p) => (p.to === i.part ? { ...p, revision: at.head, input: `git:${tree.value}` } : p)),
+        ...(i.proposal?.description && r.recipe.descriptions?.[name] !== undefined && { descriptions: { ...r.recipe.descriptions, [name]: i.proposal.description } }),
+        ...(i.proposal?.short && r.recipe.summaries?.[name] !== undefined && { summaries: { ...r.recipe.summaries, [name]: i.proposal.short } })
+      }
+      next = next.map((x) => (x.plugin === i.plugin ? { ...x, recipe } : x))
+      touched.add(i.plugin)
+      report.push(i.upstream === "unchanged" ? `${title(i)}: commit ${i.latest} recorded (skill unchanged)` : `${title(i)}: ${i.commit}..${i.latest}`)
+      if (i.proposal?.description) report.push(`  new description for ${name} (from the reviewer)`)
+      if (i.proposal?.short) report.push(`  new short for ${name} (from the reviewer)`)
+    }
+    const writes: Array<Write> = []
+    if (touched.size) {
+      const settled = yield* settle(next, {
+        sources: yield* s.sources,
+        touched,
+        bump: new Set(),
+        relink: new Set(apply.filter((i): i is SkillRow => i.kind === "skill").map((i) => i.source)),
+        fetch: true,
+        collectionRoot: collectionRoot(s)
+      })
+      writes.push(...settled.writes)
+      for (const c of settled.changed) if (c.parts.length) report.push(`${c.plugin} is now ${c.version}.`)
+    }
+    // Servers: only the version text changes, so the file keeps its layout.
+    for (const i of apply) {
+      if (i.kind !== "server") continue
+      for (const f of (yield* fs.readDirectory(path.join(s.root, "servers"))).filter((f) => f.endsWith(".json"))) {
+        const text = yield* fs.readFileString(path.join(s.root, "servers", f))
+        if ((JSON.parse(text) as { name?: string }).name !== i.id) continue
+        const from = JSON.stringify(i.arg), to = JSON.stringify(`${i.package}@${i.latest}`)
+        const out = text.split(from).length === 2 ? text.replace(from, to) : jsonText(JSON.parse(text.replaceAll(from, to)))
+        writes.push({ path: `servers/${f}`, data: out })
+        report.push(`${title(i)}: ${i.package} ${i.pinned}..${i.latest}`)
+      }
+    }
+    yield* applyWrites(s.root, writes)
+    yield* Console.log(`\n${report.join("\n")}`)
+
+    if (commit) {
+      const changed = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3)).filter((f) => !dirty.includes(f))
+      if (changed.length) {
+        const lines = report.filter((l) => !l.startsWith("  ") && !l.includes(" is now "))
+        yield* git.run(s.root, ["add", "-A", "--", ...changed])
+        const r = yield* git.run(s.root, ["commit", "-q", "-m", `tbx upgrade: ${lines.length} change(s)`, "-m", lines.join("\n"), "--", ...changed])
+        if (r.exitCode !== 0) yield* Console.log("warning: the commit failed; the changes are in the working tree.")
+        else {
+          const sha = (yield* git.run(s.root, ["rev-parse", "--short", "HEAD"])).stdout.trim()
+          yield* Console.log(`\nCommitted ${sha} (undo: \`git -C ${s.root} revert HEAD\`). Push when you are ready; tbx never pushes.`)
+        }
+      }
+    } else if (!isGit) yield* Console.log("\nThe collection is not a git repository: nothing committed.")
+    else yield* Console.log("\nNot committed (--no-commit): review with `git diff`, then commit.")
+
+    const users: Array<string> = []
+    for (const t of yield* s.toolboxNames) if ((yield* s.toolbox(t)).plugins.some((p) => touched.has(p))) users.push(t)
+    const servers = apply.filter((i) => i.kind === "server").map((i) => (i as ServerRow).id)
+    if (users.length || servers.length) {
+      yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
+    }
+  }, (effect, { store }) => provide(effect, store))
+).pipe(Command.withDescription("Apply upstream changes to the collection's recipes: what is ready, and what you or the reviewer reviewed; commits, never pushes"))
+

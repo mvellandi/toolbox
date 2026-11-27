@@ -53,7 +53,7 @@ export interface BuildOptions {
 }
 
 /** The message a typed error prints, for a part's reason. */
-const describe = (e: unknown) => {
+export const describe = (e: unknown) => {
   const m = (e as Record<PropertyKey, unknown>)[CliError.userMessage]
   return typeof m === "string" ? m : String((e as { message?: unknown }).message ?? e)
 }

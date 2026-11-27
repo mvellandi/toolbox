@@ -14,7 +14,7 @@ const nameList = (dirs: ReadonlyArray<string>, max = 6) => {
   return names.length > max ? `${names.slice(0, max).join(", ")} and ${names.length - max} more` : names.join(", ")
 }
 
-const skillNotes = (r: SkillRow) => {
+export const skillNotes = (r: SkillRow) => {
   const notes: Array<string> = []
   if (r.upstream === "unchanged") notes.push("newer commit, this skill unchanged")
   if (r.upstream === "removed") notes.push("removed upstream; kept as it is (`tbx drop` if wanted)")
@@ -28,7 +28,7 @@ const skillNotes = (r: SkillRow) => {
   return notes
 }
 
-const serverNote = (r: ServerRow) =>
+export const serverNote = (r: ServerRow) =>
   r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago`
 
 const catalogNote = (r: CatalogRow) => {
@@ -67,7 +67,7 @@ const printRows = (rows: ReadonlyArray<Row>) =>
     }
   })
 
-const summary = (rows: ReadonlyArray<Row>) => {
+export const summary = (rows: ReadonlyArray<Row>) => {
   const count = (c: string) => rows.filter((r) => (r.kind === "skill" || r.kind === "server") && r.class === c).length
   const parts = ([[count("ready"), "ready"], [count("review"), count("review") === 1 ? "needs review" : "need review"], [count("blocked"), "blocked by local edits"]] as const).filter(([n]) => n)
   const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length

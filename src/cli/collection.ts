@@ -1,7 +1,8 @@
-import { Console, Effect, Option, Path, Schema } from "effect"
+import { Console, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { CliError, Command, Flag } from "effect/cli"
 import { Git } from "../acquisition/git.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
+import { configFile } from "../curation/reviewer.ts"
 import { initCollection, migrateStore } from "../store/migrate.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { Secrets } from "../acquisition/secrets.ts"
@@ -62,6 +63,20 @@ const migrate = Command.make(
     if (m.noInput.length) yield* Console.log(`\nNo input digest (revision not in the source cache): ${m.noInput.join(", ")}`)
     if (m.authored.length) {
       yield* Console.log(`\nAuthored plugins (${m.authored.join(", ")}) are plain folders in the collection. Plugins you maintain move to your skills repository and are imported from there.`)
+    }
+    // The reviewer setting was the store's; it is now the user's.
+    const fs = yield* FileSystem.FileSystem
+    const legacyConfig = yield* fs.readFileString(path.join(from, "config.json")).pipe(Effect.option)
+    const reviewer = Option.flatMap(legacyConfig, (t) => Option.fromNullishOr((JSON.parse(t) as { reviewer?: unknown }).reviewer))
+    if (Option.isSome(reviewer)) {
+      const file = yield* configFile
+      const current = yield* fs.readFileString(file).pipe(Effect.option)
+      const cfg = Option.match(current, { onNone: () => ({}) as Record<string, unknown>, onSome: (t) => JSON.parse(t) as Record<string, unknown> })
+      if (cfg.reviewer === undefined) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+        yield* fs.writeFileString(file, JSON.stringify({ ...cfg, reviewer: reviewer.value }, null, 2) + "\n")
+        yield* Console.log(`\nThe store's reviewer setting is now in ${file} (per user).`)
+      }
     }
     if (off) return yield* new MigrationCheckFailed({ dir: target, parts: off })
     yield* Console.log(`\nThe old store is unchanged. Next: put ${target} under git and push it to a private repository.`)

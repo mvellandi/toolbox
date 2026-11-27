@@ -11,6 +11,7 @@ import { adaptCommand, addPluginCommand, createCommand, dropCommand, importComma
 import { skills } from "./cli/skills.ts"
 import { source } from "./cli/source.ts"
 import { status } from "./cli/status.ts"
+import { update, upgrade } from "./cli/upgrade.ts"
 
 declare const TBX_VERSION: string
 
@@ -31,7 +32,9 @@ const tbx = Command.make("tbx").pipe(
     removePluginCommand,
     skills,
     source,
-    status
+    status,
+    update,
+    upgrade
   ])
 )
 

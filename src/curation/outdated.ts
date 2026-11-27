@@ -51,7 +51,8 @@ export interface ServerRow {
   readonly latest: string | null
   readonly latestAgeDays: number | null
   readonly state: "unknown" | "current" | "newer"
-  readonly class: "unknown" | "current" | "ready"
+  /** A newer package version is new code: in a collection it needs review (decision of 2026-11-27); a legacy store keeps the legacy class. */
+  readonly class: "unknown" | "current" | "ready" | "review"
 }
 export interface CatalogRow {
   readonly kind: "catalog"
@@ -168,13 +169,40 @@ const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, h
 
 const PIN_RE = /^(@?[a-z0-9][\w.-]*(?:\/[\w.-]+)?)@(\d[\w.+-]*)$/i
 
-const serverStatus = (pin: { id: string; package: string; pinned: string }, cache: NpmCache, now: number): ServerRow => {
+const serverStatus = (pin: { id: string; package: string; pinned: string }, cache: NpmCache, now: number, review: boolean): ServerRow => {
   const c = cache[pin.package]
   const published = c?.published
   const latestAgeDays = published ? Math.floor((now - Date.parse(published)) / 86400000) : null
   const state = !c ? "unknown" : c.latest === pin.pinned ? "current" : "newer"
-  return { kind: "server", id: pin.id, package: pin.package, pinned: pin.pinned, latest: c?.latest ?? null, latestAgeDays, state, class: state === "newer" ? "ready" : state }
+  return { kind: "server", id: pin.id, package: pin.package, pinned: pin.pinned, latest: c?.latest ?? null, latestAgeDays, state, class: state === "newer" ? (review ? "review" : "ready") : state }
 }
+
+/** Pinned npm packages of stdio servers (`<package>@<version>` arguments). */
+export const serverPins = Effect.gen(function*() {
+  const store = yield* Store
+  const out: Array<{ id: string; package: string; pinned: string; arg: string }> = []
+  for (const def of yield* store.servers) {
+    if (def.server.type !== "stdio") continue
+    for (const a of def.server.args ?? []) {
+      const m = a.match(PIN_RE)
+      if (m) out.push({ id: def.name, package: m[1]!, pinned: m[2]!, arg: a })
+    }
+  }
+  return out
+})
+
+/** The vendor installers that paid sources' adapters follow; an unknown or invalid adapter has none. */
+export const installers = Effect.gen(function*() {
+  const store = yield* Store
+  const out: Array<{ source: string; package: string; version: string }> = []
+  for (const [id, src] of Object.entries(yield* store.sources)) {
+    if (!src.api) continue
+    const adapter = yield* loadAdapter(src.api, collectionRoot(store)).pipe(Effect.option)
+    const inst = Option.getOrUndefined(adapter)?.adapter.installer
+    if (inst) out.push({ source: id, package: inst.package, version: inst.version })
+  }
+  return out
+})
 
 export const outdatedRows = Effect.fn("outdatedRows")(function*() {
   const store = yield* Store
@@ -199,21 +227,10 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
   }
   const cache = yield* readNpmCache
   const now = yield* Clock.currentTimeMillis
-  for (const def of yield* store.servers) {
-    if (def.server.type !== "stdio") continue
-    for (const a of def.server.args ?? []) {
-      const m = a.match(PIN_RE)
-      if (m) rows.push(serverStatus({ id: def.name, package: m[1]!, pinned: m[2]! }, cache, now))
-    }
-  }
-  for (const [id, src] of Object.entries(sources)) {
-    if (!src.api) continue
-    // The adapter names the vendor's installer it follows; an unknown or invalid adapter has no row.
-    const adapter = yield* loadAdapter(src.api, collectionRoot(store)).pipe(Effect.option)
-    const inst = Option.getOrUndefined(adapter)?.adapter.installer
-    if (!inst) continue
+  for (const pin of yield* serverPins) rows.push(serverStatus(pin, cache, now, store.layout === "collection"))
+  for (const inst of yield* installers) {
     const latest = cache[inst.package]?.latest ?? null
-    rows.push({ kind: "adapter", source: id, package: inst.package, readVersion: inst.version, latest, state: !latest ? "unknown" : latest === inst.version ? "current" : "newer" })
+    rows.push({ kind: "adapter", source: inst.source, package: inst.package, readVersion: inst.version, latest, state: !latest ? "unknown" : latest === inst.version ? "current" : "newer" })
   }
   return rows
 })
