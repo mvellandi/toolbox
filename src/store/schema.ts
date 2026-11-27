@@ -47,6 +47,7 @@ export const AdaptFile = Schema.Struct({
   shorts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 })
 export interface Adapt {
+  readonly about?: string
   readonly names: Readonly<Record<string, string>>
   readonly descriptions: Readonly<Record<string, string>>
   readonly shorts: Readonly<Record<string, string>>

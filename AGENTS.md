@@ -33,6 +33,6 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 
 - `src/cli/`: one file per command; `shared.ts` holds common flags.
 - `src/store/`: the store read model (legacy layout today), schemas, frontmatter.
-- `src/curation/`: toolbox contents, catalog, outdated.
-- `src/acquisition/`: git, source cache, tree hash.
+- `src/curation/`: toolbox contents, catalog, outdated; recipes, their adjustments (pure functions, ported exactly from the legacy CLI) and `build`.
+- `src/acquisition/`: git (offline by default; `clone`, `fetchBranches` and `fetchObjects` are the network calls, with a deadline and one retry), source cache, folders read from git into memory, digests.
 - `src/installation/`: project files (pin, locks), status.

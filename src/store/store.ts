@@ -114,7 +114,7 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path): St
     const file = path.join(pluginDir(plugin), "adapt.json")
     if (!(yield* exists(file))) return { names: {}, descriptions: {}, shorts: {} } satisfies Adapt
     const a = yield* readJson(AdaptFile, file)
-    return { names: a.names ?? {}, descriptions: a.descriptions ?? {}, shorts: a.shorts ?? {} } satisfies Adapt
+    return { ...(a.about !== undefined && { about: a.about }), names: a.names ?? {}, descriptions: a.descriptions ?? {}, shorts: a.shorts ?? {} } satisfies Adapt
   })
 
   const upstream = Effect.fnUntraced(function*(plugin: string) {

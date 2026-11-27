@@ -1,7 +1,8 @@
-// Git, read-only and offline: the source caches are blobless clones, and git would fetch a
-// missing object from the network on demand. GIT_NO_LAZY_FETCH turns that off, so a missing
-// object is an error that callers report, never a silent download.
-import { Context, Duration, Effect, Layer, Option, Schema, Stream } from "effect"
+// Git. The source caches are blobless clones, and git would fetch a missing object from the
+// network on demand. GIT_NO_LAZY_FETCH turns that off for every call, so a missing object is
+// an error that callers report, never a silent download. Network access is explicit: `fetch`
+// and `clone` below, with a deadline and one retry.
+import { Context, Duration, Effect, Layer, Option, Schedule, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 export class GitUnavailable extends Schema.TaggedError<GitUnavailable>()("GitUnavailable", {
@@ -14,32 +15,55 @@ export interface GitResult {
   readonly stdout: string
 }
 
-const TIMEOUT = Duration.seconds(60)
+export interface GitBytesResult {
+  readonly exitCode: number
+  readonly stdout: Uint8Array
+  readonly stderr: string
+}
+
+export interface ExecOptions {
+  /** Written to the process's standard input. */
+  readonly stdin?: Uint8Array
+  readonly timeout?: Duration.Input
+}
+
+const LOCAL_TIMEOUT = Duration.seconds(60)
+/** Clone and fetch: same as the legacy CLI. */
+export const NETWORK_TIMEOUT = Duration.minutes(5)
 
 export class Git extends Context.Service<Git, {
   /** Runs `git -C <repo> <args>`; a non-zero exit is a result, not an error. */
   readonly run: (repo: string, args: ReadonlyArray<string>) => Effect.Effect<GitResult, GitUnavailable>
+  /** As `run`, with binary output, standard error and optional input. */
+  readonly exec: (repo: string, args: ReadonlyArray<string>, options?: ExecOptions) => Effect.Effect<GitBytesResult, GitUnavailable>
 }>()("toolbox/acquisition/Git") {
   static readonly layer = Layer.effect(
     Git,
     Effect.gen(function*() {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-      const run = (repo: string, args: ReadonlyArray<string>) =>
+      const exec = (repo: string, args: ReadonlyArray<string>, options: ExecOptions = {}) =>
         Effect.gen(function*() {
           const handle = yield* spawner.spawn(ChildProcess.make("git", ["-C", repo, ...args], {
             env: { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
             extendEnv: true,
-            stdin: "ignore",
-            stderr: "ignore"
+            stdin: options.stdin ? Stream.succeed(options.stdin) : "ignore",
+            killSignal: "SIGKILL"
           }))
-          const [stdout, exitCode] = yield* Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
-          return { exitCode: Number(exitCode), stdout }
+          const [stdout, stderr, exitCode] = yield* Effect.all([
+            Stream.mkUint8Array(handle.stdout),
+            Stream.mkString(Stream.decodeText(handle.stderr)),
+            handle.exitCode
+          ], { concurrency: 3 })
+          return { exitCode: Number(exitCode), stdout, stderr }
         }).pipe(
           Effect.scoped,
-          Effect.timeout(TIMEOUT),
+          Effect.timeout(options.timeout ?? LOCAL_TIMEOUT),
           Effect.mapError((cause) => new GitUnavailable({ args: args.join(" "), cause }))
         )
-      return Git.of({ run })
+      const decoder = new TextDecoder()
+      const run = (repo: string, args: ReadonlyArray<string>) =>
+        exec(repo, args).pipe(Effect.map((r) => ({ exitCode: r.exitCode, stdout: decoder.decode(r.stdout) })))
+      return Git.of({ run, exec })
     })
   )
 }
@@ -76,3 +100,32 @@ export const fileAt = Effect.fnUntraced(function*(repo: string, commit: string, 
   const r = yield* (yield* Git).run(repo, ["show", `${commit}:${path}`])
   return r.exitCode === 0 ? Option.some(r.stdout) : Option.none<string>()
 })
+
+// ---------- network ----------
+
+/** A clone or fetch that failed, after one retry; `reason` is git's own message or the deadline. */
+export class FetchFailed extends Schema.TaggedError<FetchFailed>()("FetchFailed", {
+  what: Schema.String,
+  reason: Schema.String
+}) {}
+
+const network = (what: string, repo: string, args: ReadonlyArray<string>, stdin?: Uint8Array) =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const r = yield* git.exec(repo, args, stdin ? { stdin, timeout: NETWORK_TIMEOUT } : { timeout: NETWORK_TIMEOUT }).pipe(
+      Effect.mapError(() => new FetchFailed({ what, reason: `no answer within ${Duration.format(NETWORK_TIMEOUT)}` }))
+    )
+    if (r.exitCode !== 0) return yield* new FetchFailed({ what, reason: r.stderr.trim().split("\n").at(-1) ?? `git exited with ${r.exitCode}` })
+  }).pipe(Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.seconds(2)) }))
+
+/** A bare, blobless clone of `url` at `repo`. */
+export const clone = (url: string, repo: string) =>
+  network(url, ".", ["clone", "--quiet", "--bare", "--filter=blob:none", url, repo])
+
+/** Updates every branch of a blobless clone from its origin. */
+export const fetchBranches = (repo: string) =>
+  network(repo, repo, ["fetch", "--quiet", "--prune", "--filter=blob:none", "origin", "+refs/heads/*:refs/heads/*"])
+
+/** Downloads the given objects (blobs a blobless clone lacks) in one request. */
+export const fetchObjects = (repo: string, ids: ReadonlyArray<string>) =>
+  network(repo, repo, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin"], new TextEncoder().encode(ids.join("\n") + "\n"))

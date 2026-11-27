@@ -1,0 +1,106 @@
+// A folder read from a git object store into memory: the unit that build adjusts and digests.
+// Works for blobless clones (missing blobs are fetched in one request when allowed) and for
+// vendor snapshot repositories (which have every object).
+import { createHash } from "node:crypto"
+import { Effect, Schema } from "effect"
+import { fetchObjects, Git } from "./git.ts"
+
+export type Mode = "file" | "exec" | "link"
+
+export interface Entry {
+  /** Relative to the folder, with `/`. */
+  readonly path: string
+  readonly mode: Mode
+  /** File contents, or a link's target. */
+  readonly data: Uint8Array
+}
+
+/** Entries sorted by path (code-unit order, as the legacy CLI sorts). */
+export type Folder = ReadonlyArray<Entry>
+
+export class FolderUnreadable extends Schema.TaggedError<FolderUnreadable>()("FolderUnreadable", {
+  path: Schema.String,
+  reason: Schema.String
+}) {}
+
+const MODES: Record<string, Mode> = { "100644": "file", "100755": "exec", "120000": "link" }
+const byPath = (a: Entry, b: Entry) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+const text = new TextDecoder()
+
+/** Parses `git cat-file --batch` output: `<id> <type> <size>\n<bytes>\n` per object. */
+const parseBatch = (out: Uint8Array) => {
+  const objects = new Map<string, Uint8Array>()
+  let at = 0
+  while (at < out.length) {
+    const nl = out.indexOf(10, at)
+    if (nl < 0) break
+    const [id, type, size] = text.decode(out.subarray(at, nl)).split(" ")
+    if (type === "missing" || size === undefined) return { objects, missing: id }
+    const n = Number(size)
+    objects.set(id!, out.subarray(nl + 1, nl + 1 + n))
+    at = nl + 1 + n + 1
+  }
+  return { objects, missing: undefined }
+}
+
+/**
+ * The folder `path` at `commit`, and its git tree id (the input digest: the same in every clone).
+ * With `fetch`, blobs a blobless clone lacks are downloaded from its origin first.
+ */
+export const readFolder = Effect.fnUntraced(function*(repo: string, commit: string, path: string, options: { readonly fetch: boolean }) {
+  const git = yield* Git
+  const fail = (reason: string) => new FolderUnreadable({ path, reason })
+  const tree = yield* git.run(repo, ["rev-parse", "--verify", "--quiet", `${commit}:${path}`])
+  const type = tree.exitCode === 0 ? (yield* git.run(repo, ["cat-file", "-t", tree.stdout.trim()])).stdout.trim() : ""
+  if (type !== "tree") return yield* fail(`no folder ${path} at ${commit.slice(0, 7)}`)
+
+  const listing = yield* git.exec(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, "--", path])
+  if (listing.exitCode !== 0) return yield* fail(listing.stderr.trim())
+  const prefix = `${path}/`
+  const items: Array<{ path: string; mode: Mode; id: string }> = []
+  for (const line of text.decode(listing.stdout).split("\0").filter(Boolean)) {
+    const tab = line.indexOf("\t")
+    const [mode, , id] = line.slice(0, tab).split(" ")
+    const file = line.slice(tab + 1)
+    const m = MODES[mode!]
+    if (!m) return yield* fail(`${file}: unsupported entry (mode ${mode}, for example a submodule)`)
+    if (!file.startsWith(prefix)) continue
+    items.push({ path: file.slice(prefix.length), mode: m, id: id! })
+  }
+
+  const ids = [...new Set(items.map((i) => i.id))]
+  const input = new TextEncoder().encode(ids.join("\n") + "\n")
+  const check = yield* git.exec(repo, ["cat-file", "--batch-check"], { stdin: input })
+  const missing = text.decode(check.stdout).split("\n").filter((l) => l.endsWith(" missing")).map((l) => l.split(" ")[0]!)
+  if (missing.length) {
+    if (!options.fetch) return yield* fail(`${missing.length} files are not in the cache (offline)`)
+    yield* fetchObjects(repo, missing).pipe(Effect.mapError((e) => fail(`cannot download its files: ${e.reason}`)))
+  }
+
+  const batch = yield* git.exec(repo, ["cat-file", "--batch"], { stdin: input })
+  const { objects, missing: still } = parseBatch(batch.stdout)
+  if (still) return yield* fail(`object ${still} is missing from the cache`)
+  const folder = items.map((i) => ({ path: i.path, mode: i.mode, data: objects.get(i.id)! })).sort(byPath)
+  return { tree: tree.stdout.trim(), folder: folder as Folder }
+})
+
+/** The legacy content hash (`t0`): SHA-256 over paths and contents (a link's target), first 16 hex digits. */
+export const legacyDigest = (folder: Folder) => {
+  const h = createHash("sha256")
+  for (const e of [...folder].sort(byPath)) {
+    h.update(e.path + "\0")
+    h.update(e.mode === "link" ? "link:" + text.decode(e.data) : e.data)
+    h.update("\0")
+  }
+  return `t0:${h.digest("hex").slice(0, 16)}`
+}
+
+/** The content digest (`t1`): SHA-256 over each entry's mode, path, length and contents. */
+export const digest = (folder: Folder) => {
+  const h = createHash("sha256")
+  for (const e of [...folder].sort(byPath)) {
+    h.update(`${e.mode}\0${e.path}\0${e.data.length}\0`)
+    h.update(e.data)
+  }
+  return `t1:${h.digest("hex")}`
+}

@@ -73,16 +73,18 @@ Replaces today's `upstream.json` and `adapt.json`, which always travel together:
       "importedAt": "2026-11-26"
     }
   ],
+  "names": { "prototype": "test-first" },
   "descriptions": { "test-first": "Replacement description." },
   "summaries": { "test-first": "Red-green loop at agreed seams" }
 }
 ```
 
-- `to` replaces `local`. It is any path in the plugin, not only `skills/<name>`, so a whole folder such as `scripts/` can be taken too (needed for plugins like `mp`, whose skills use shared scripts at the plugin root). A different last segment is the rename: today's `names` entry and `local` path are the same fact, recorded twice.
+- `to` replaces `local`. It is any path in the plugin, not only `skills/<name>`, so a whole folder such as `scripts/` can be taken too (needed for plugins like `mp`, whose skills use shared scripts at the plugin root). A different last segment is the rename (today recorded only as `local`).
 - `revision`: the git commit, or for a vendor source the snapshot it was taken from (a local identifier; see "Paid sources").
-- `input`: what was taken, as a digest. For git sources it is the git tree id at `revision` (`git:`), which every clone agrees on. For vendor sources it is a content digest of the fetched folder (`t1:`, SHA-256 over sorted paths and bytes). This is new; today only the output is recorded.
-- `output`: the digest of the built folder. `t0:` is today's `hash` (the first 16 hex digits of the legacy tree hash), carried over unchanged so that migration can check its own work. New builds write `t1:` (full SHA-256).
-- `descriptions` and `summaries`: today's `descriptions` and `shorts`. `names` is gone (see `to`).
+- `input`: what was taken, as a digest: the git tree id of the folder at `revision` (`git:`). A tree id depends only on the files, their names and modes, so every clone agrees on it, and so does every machine that stores the same vendor content in its snapshot repository. This is new; today only the output is recorded.
+- `output`: the digest of the built folder. `t0:` is today's `hash` (the first 16 hex digits of the legacy tree hash), carried over unchanged so that migration can check its own work. New builds write `t1:`: SHA-256 over each file's mode (file, executable, link), path, length and contents, in path order.
+- `descriptions` and `summaries`: today's `descriptions` and `shorts`.
+- `names`: kept from today's `adapt.json`. It maps a skill mentioned in backticks or bold to the one that replaces it (for example a vendor's `prototype` to the imported `quick-prototype`), across the whole plugin. Renames of imported parts are not listed here: `build` derives them from `to`.
 - Link rewrites between plugins are not stored. `build` derives them from the whole collection, as `import` and `move` do today.
 
 **Only declarative adjustments.** Every edit in today's provenance is a description replacement or a link rewrite, and no imported skill has a local edit. So `build` can rebuild every skill exactly, and the recipe has no patches. A skill that needs real changes is forked: copied into one of the owner's own skill repositories (when its license allows), changed there, and imported from there.
