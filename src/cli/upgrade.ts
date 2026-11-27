@@ -8,7 +8,6 @@ import { cachedSource } from "../acquisition/cache.ts"
 import { readFolder } from "../acquisition/folder.ts"
 import { Git, objectId } from "../acquisition/git.ts"
 import { refreshNpm } from "../acquisition/npm.ts"
-import { Secrets } from "../acquisition/secrets.ts"
 import { describe } from "../curation/build.ts"
 import { collectionStore, EditRefused, sourceHead } from "../curation/edit.ts"
 import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/outdated.ts"
@@ -21,10 +20,8 @@ import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { addedNote, manifestNote, serverNote, skillNotes, summary } from "./outdated.ts"
-import { json, store } from "./shared.ts"
+import { json, store, withCollection } from "./shared.ts"
 
-const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) =>
-  effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer), Effect.provide(Reviewer.layer))
 
 /** Fetches each source; a source that cannot be fetched is reported, the others go on. */
 const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>) {
@@ -53,7 +50,7 @@ export const update = Command.make(
       for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
       yield* Console.log(summary(rows, s.layout))
     }
-  }, (effect, { store }) => provide(effect, store))
+  }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
 
 type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
@@ -347,6 +344,6 @@ export const upgrade = Command.make(
     if (users.length || servers.length) {
       yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
     }
-  }, (effect, { store }) => provide(effect, store))
+  }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Apply upstream changes to the collection's recipes: what is ready, and what you or the reviewer reviewed; commits, never pushes"))
 

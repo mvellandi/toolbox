@@ -107,7 +107,7 @@ test("paid source: add, token, approval, fetch, refusals; the token goes only to
   const added = run(["source", "add", "mock", "--api", "mock"])
   assert.equal(added.status, 0, added.stderr)
   assert.match(added.stdout, /Added paid source mock \(adapter mock\)\.\nVendor: Mock Vendor, https:\/\/vendor\.example\nThis adapter is an unofficial convenience/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")), { sources: { mock: { api: "mock", license: "proprietary" } } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")), { $schema: "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/sources.schema.json", sources: { mock: { api: "mock", license: "proprietary" } } })
   assert.match(run(["source", "list"]).stdout, /mock\tapi mock\tproprietary\tpaid \(NO TOKEN\)/)
 
   // No token: nothing is requested, and the vendor is named.

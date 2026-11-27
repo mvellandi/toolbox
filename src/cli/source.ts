@@ -5,17 +5,16 @@ import { Console, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { loadAdapter, vendorLines } from "../acquisition/adapter.ts"
 import { approve } from "../acquisition/approvals.ts"
-import { Git, listFiles } from "../acquisition/git.ts"
+import { listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
 import { catalogEntries } from "../curation/catalog.ts"
 import { collectionStore, EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
 import { discover } from "../packages/inspect.ts"
 import { applyWrites, json } from "../curation/settle.ts"
+import { withSchema } from "../store/schema.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { store } from "./shared.ts"
+import { store, withCollection } from "./shared.ts"
 
-const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) =>
-  effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer))
 const refuse = (reason: string) => new EditRefused({ reason })
 const secretPlace = process.platform === "darwin" ? "the Keychain" : "the Secret Service"
 
@@ -33,7 +32,7 @@ const list = Command.make(
       const token = src.api ? ((yield* secrets.has(id).pipe(Effect.orElseSucceed(() => false))) ? "token stored" : "NO TOKEN") : ""
       yield* Console.log([id, src.url ?? `api ${src.api}`, src.license ?? "", src.branch ? `branch ${src.branch}` : "", src.api ? `paid (${token})` : ""].filter(Boolean).join("\t"))
     }
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("The sources, with token state for paid ones"))
 
 const add = Command.make(
@@ -65,7 +64,7 @@ const add = Command.make(
     if (Option.isSome(api)) {
       const { adapter } = yield* loadAdapter(api.value, collectionRoot(s))
       sources[id] = { api: api.value, license: terms ?? "proprietary" }
-      yield* applyWrites(s.root, [{ path: "sources.json", data: json({ sources }) }])
+      yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources })) }])
       yield* Console.log(`Added paid source ${id} (adapter ${api.value}).`)
       for (const l of vendorLines(adapter)) yield* Console.log(l)
       yield* Console.log(`Next: \`tbx source token ${id}\`, then \`tbx import ${id} skills/<name> --into <plugin>\`.`)
@@ -74,12 +73,12 @@ const add = Command.make(
     // Fetch first: a source that cannot be fetched is not registered.
     const src = { url: url.pipe(Option.getOrThrow), ...(terms && { license: terms }), ...(Option.isSome(branch) && { branch: branch.value }) }
     const withNew = { ...sources, [id]: src }
-    yield* applyWrites(s.root, [{ path: "sources.json", data: json({ sources: withNew }) }])
+    yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources: withNew })) }])
     const head = yield* sourceHead(id, true).pipe(
-      Effect.tapError(() => applyWrites(s.root, [{ path: "sources.json", data: json({ sources }) }]).pipe(Effect.ignore))
+      Effect.tapError(() => applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources })) }]).pipe(Effect.ignore))
     )
     yield* Console.log(`Added source ${id} (${terms ?? "no license recorded"}); newest commit ${head.head.slice(0, 7)}.`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Add a git source (fetched first) or a paid source with a vendor adapter"))
 
 /** One line without echo from a terminal, or the whole of standard input from a pipe. */
@@ -126,7 +125,7 @@ const token = Command.make(
     if (typeof t !== "string") return yield* refuse(t.problem)
     yield* (yield* Secrets).store(id, t)
     yield* Console.log(`Stored the token for ${id} in ${secretPlace} (service ${secretService(id)}).`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Store a paid source's token in the system's credential store (read hidden, or from a pipe)"))
 
 const approveCommand = Command.make(
@@ -137,7 +136,7 @@ const approveCommand = Command.make(
     const host = new URL(adapter.request.url).host
     yield* approve(id, host)
     yield* Console.log(`Approved: the token for ${id} goes to ${host} (${adapter.vendor.name}).`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Approve sending a paid source's token to its vendor's host"))
 
 const fetchCommand = Command.make(
@@ -171,7 +170,7 @@ const fetchCommand = Command.make(
     const empty = found.plugins.length - plugins.length
     if (empty) yield* Console.log(`  (${empty} plugin folder(s) without skills, such as test fixtures, not listed)`)
     if (plugins.length) yield* Console.log(`Import a skill by its path, or a plugin whole by its folder: \`tbx import ${id} <path> --into <plugin>\`.`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Fetch a source and list its plugins and skills"))
 
 export const source = Command.make("source").pipe(

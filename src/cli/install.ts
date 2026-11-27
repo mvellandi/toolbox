@@ -7,7 +7,6 @@ import { Config, Console, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
 import { Git } from "../acquisition/git.ts"
-import { Secrets } from "../acquisition/secrets.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
 import { errors, render } from "../packages/problem.ts"
 import { ProjectMissing } from "../installation/errors.ts"
@@ -22,13 +21,11 @@ import type { Receipt } from "../installation/receipt.ts"
 import { emptyHarness, fromLegacy } from "../installation/receipt.ts"
 import { statusLines } from "../installation/status.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { project, store } from "./shared.ts"
+import { project, store, withCollection } from "./shared.ts"
 
 const force = Flag.Boolean("force").pipe(Flag.withDescription("Go on although agent processes run in the project"), Flag.withDefault(false))
 const noTrust = Flag.Boolean("no-trust").pipe(Flag.withDescription("Do not record workspace trust for the harnesses"), Flag.withDefault(false))
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Build missing plugins from the source cache only"), Flag.withDefault(false))
-const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) =>
-  effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer))
 
 const emptyReceipt: Receipt = {
   format: 1, installedAt: "", toolboxes: [], plugins: [], servers: {},
@@ -142,7 +139,7 @@ export const use = Command.make(
       upToDate: () => `Toolbox${toolboxes.length > 1 ? "es" : ""} "${label(toolboxes)}" already installed and up to date.`,
       done: () => `Installed toolbox${toolboxes.length > 1 ? "es" : ""} "${label(toolboxes)}" in ${fs.realpathSync(project)}\nStart a new agent session to load the toolbox. Do not resume older sessions.\n`
     })
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Install toolboxes into a project and pin them (.agents/toolbox.json)"))
 
 const syncWith = (projectArg: string, o: { force: boolean; trust: boolean; fetch: boolean; agentsMd: boolean }) =>
@@ -170,7 +167,7 @@ export const sync = Command.make(
   { project, force, noTrust, offline, store },
   Effect.fn("sync")(function*({ project, force, noTrust, offline }) {
     yield* syncWith(project, { force, trust: !noTrust, fetch: !offline, agentsMd: true })
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Make the project match its pin: install, update or remove what changed (builds what is missing)"))
 
 export const clear = Command.make(
@@ -185,7 +182,7 @@ export const clear = Command.make(
       upToDate: () => "No toolbox is active.",
       done: () => `Removed the toolboxes from ${fs.realpathSync(project)}.`
     })
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Remove the installed toolboxes (project MCP servers stay)"))
 
 const mcpEdit = (add: boolean) =>
@@ -208,7 +205,7 @@ const mcpEdit = (add: boolean) =>
         upToDate: () => `Project MCP servers unchanged.`,
         done: (w) => `Project MCP servers: ${w.servers.length ? w.servers.join(", ") : "none"}`
       })
-    }, (effect, { store }) => provide(effect, store))
+    }, withCollection)
   ).pipe(Command.withDescription(add ? "Add project MCP servers from the collection's servers/ to the pin" : "Remove project MCP servers from the pin"))
 
 const mcpList = Command.make(
@@ -227,7 +224,7 @@ const mcpList = Command.make(
       yield* Console.log(`${pin.includes(d.name) ? "*" : " "} ${d.name}\t${d.server.type}\t${d.description ?? ""}${env ? `\tenv: ${env}` : ""}`)
     }
     yield* Console.log("\n* = pinned in this project")
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("The collection's project MCP servers; * marks those this project pins"))
 
 export const mcp = Command.make("mcp").pipe(
@@ -380,6 +377,6 @@ export const worktreeCreated = Command.make(
       break
     }
     if (fs.existsSync(path.join(project, ".agents/toolbox.json"))) yield* syncWith(project, { force: true, trust: true, fetch: false, agentsMd: false })
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Used by the git post-checkout hook: set up a new worktree"))
 

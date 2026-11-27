@@ -1,10 +1,9 @@
 import { Console, Effect } from "effect"
 import { Command } from "effect/cli"
-import { Git } from "../acquisition/git.ts"
 import type { AddedRow, CatalogRow, FollowRow, ManifestRow, Row, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { outdatedRows } from "../curation/outdated.ts"
 import { Store } from "../store/store.ts"
-import { json, store } from "./shared.ts"
+import { json, store, withCollection } from "./shared.ts"
 
 const CLASS_WORD: Record<string, string> = { ready: "ready", review: "needs review", blocked: "blocked", kept: "kept", current: "up to date" }
 const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
@@ -99,5 +98,5 @@ export const outdated = Command.make(
     const layout = (yield* Store).layout
     yield* printRows(rows, layout)
     yield* Console.log(`\n${summary(rows, layout)}`)
-  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer)))
+  }, withCollection)
 ).pipe(Command.withDescription("What changed upstream since each import, from the source cache (no network)"))

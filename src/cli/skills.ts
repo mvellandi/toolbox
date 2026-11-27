@@ -7,7 +7,7 @@ import { toolboxList } from "../installation/legacy.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { Store } from "../store/store.ts"
 import { UnknownToolbox } from "../store/errors.ts"
-import { json, project, store } from "./shared.ts"
+import { json, project, store, withCollection } from "./shared.ts"
 
 const toolbox = Flag.String("toolbox").pipe(
   Flag.withDescription("Toolboxes from the collection, comma-separated, instead of the project's pin"),
@@ -50,5 +50,5 @@ export const skills = Command.make(
     }
     if (json) yield* Console.log(JSON.stringify(c, null, 2))
     else yield* print(c, Option.isSome(toolbox))
-  }, (effect, { store }) => Effect.provide(effect, Store.layer(store)))
+  }, withCollection)
 ).pipe(Command.withDescription("Plugins, skills with one-line summaries, and MCP servers of a project's toolboxes or of named ones"))

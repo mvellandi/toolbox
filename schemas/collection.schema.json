@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/collection.schema.json",
+  "title": "toolbox-collection.json: the collection's format, id and name",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {},
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "name"
+  ],
+  "additionalProperties": false
+}

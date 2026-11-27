@@ -9,6 +9,7 @@ import { readDiskFolder, writeFolder } from "../acquisition/folder.ts"
 import { objectId } from "../acquisition/git.ts"
 import type { Recipe } from "./recipe.ts"
 import { COLLECTION_FILE, COLLECTION_FORMAT, Store } from "./store.ts"
+import { withSchema } from "./schema.ts"
 
 export class CollectionTargetInvalid extends Schema.TaggedError<CollectionTargetInvalid>()("CollectionTargetInvalid", {
   dir: Schema.String,
@@ -39,11 +40,11 @@ const writeAll = Effect.fnUntraced(function*(dir: string, entries: ReadonlyArray
   yield* writeFolder(dir, [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)))
 })
 
-const header = (name: string) => json({ format: COLLECTION_FORMAT, id: `c-${randomBytes(6).toString("hex")}`, name })
+const header = (name: string) => json(withSchema("collection", { format: COLLECTION_FORMAT, id: `c-${randomBytes(6).toString("hex")}`, name }))
 
 export const initCollection = Effect.fnUntraced(function*(dir: string, name: string) {
   yield* checkTarget(dir)
-  yield* writeAll(dir, [text(COLLECTION_FILE, header(name)), text("sources.json", json({ sources: {} }))])
+  yield* writeAll(dir, [text(COLLECTION_FILE, header(name)), text("sources.json", json(withSchema("sources", { sources: {} })))])
 })
 
 export interface Migration {
@@ -80,9 +81,17 @@ export const migrateStore = Effect.fnUntraced(function*(dir: string, name: strin
     ? JSON.parse(yield* fs.readFileString(path.join(store.root, "sources.json"))) as { sources?: Record<string, Record<string, unknown>> }
     : { sources: {} }
   for (const s of Object.values(rawSources.sources ?? {})) delete s.protected
-  files.push(text("sources.json", json(rawSources)))
-  const toolboxes = yield* copyDir("definitions", "toolboxes")
-  const servers = yield* copyDir("servers", "servers")
+  files.push(text("sources.json", json(withSchema("sources", rawSources))))
+  // Toolboxes and servers keep their contents, with a $schema first.
+  const copyJson = Effect.fnUntraced(function*(from: string, to: string, kind: "toolbox" | "server") {
+    const base = path.join(store.root, from)
+    if (!(yield* fs.exists(base))) return 0
+    const names = (yield* fs.readDirectory(base)).filter((f) => f.endsWith(".json")).sort()
+    for (const f of names) files.push(text(`${to}/${f}`, json(withSchema(kind, JSON.parse(yield* fs.readFileString(path.join(base, f))) as object))))
+    return names.length
+  })
+  const toolboxes = yield* copyJson("definitions", "toolboxes", "toolbox")
+  const servers = yield* copyJson("servers", "servers", "server")
   if (Option.isSome(yield* store.catalog)) files.push({ path: "CATALOG.md", mode: "file", data: yield* read("CATALOG.md") })
   // Friction notes are curation records, like the catalog.
   if (yield* fs.exists(path.join(store.root, "friction.jsonl"))) files.push({ path: "friction.jsonl", mode: "file", data: yield* read("friction.jsonl") })
@@ -117,7 +126,7 @@ export const migrateStore = Effect.fnUntraced(function*(dir: string, name: strin
       ...(nonEmpty(recipe.summaries) && { summaries: recipe.summaries })
     }
     files.push({ path: `plugins/${plugin}/plugin.json`, mode: "file", data: manifest })
-    files.push(text(`plugins/${plugin}/recipe.json`, json(out)))
+    files.push(text(`plugins/${plugin}/recipe.json`, json(withSchema("recipe", out))))
   }
   const authored = (yield* store.pluginNames).filter((p) => !withRecipe.has(p))
   for (const p of authored) yield* copyDir(`plugins/${p}`, `plugins/${p}`)

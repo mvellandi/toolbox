@@ -1,18 +1,15 @@
 // Commands that change a collection: recipes (import, adapt, move, drop) and toolboxes
 // (create, add-plugin, remove-plugin). They refuse a legacy store.
-import { Console, Effect, Option } from "effect"
+import { Console, Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { Git } from "../acquisition/git.ts"
-import { Secrets } from "../acquisition/secrets.ts"
 import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
 import { applyWrites } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
 import { Store } from "../store/store.ts"
-import { store } from "./shared.ts"
+import { json, store, withCollection } from "./shared.ts"
 
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Use only the source cache; download nothing"), Flag.withDefault(false))
 const description = Flag.String("description").pipe(Flag.withDescription("Description of a plugin this creates"), Flag.optional)
-const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) => effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer))
 
 const write = Effect.fnUntraced(function*(writes: ReadonlyArray<Write>) {
   yield* applyWrites((yield* Store).root, writes)
@@ -32,11 +29,17 @@ export const importCommand = Command.make(
     as: Flag.String("as").pipe(Flag.withDescription("Another name for the one imported skill"), Flag.optional),
     description,
     offline,
+    json,
     store
   },
-  Effect.fn("import")(function*({ source, paths, into, as, description, offline }) {
+  Effect.fn("import")(function*({ source, paths, into, as, description, offline, json: asJson }) {
     const r = yield* importParts({ source, paths, into, as, description, fetch: !offline })
     yield* write(r.writes)
+    if (asJson) {
+      const { writes, ...rest } = r
+      yield* Console.log(JSON.stringify({ plugin: into, source, ...rest, written: writes.map((w) => w.path) }, null, 2))
+      return
+    }
     for (const w of r.warnings) yield* Console.error(`warning: ${w}`)
     yield* Console.log(`${r.created ? "Created" : "Updated"} plugin ${into} ${r.version}: imported ${r.locals.join(", ")} from ${source} at ${r.head.slice(0, 7)}.`)
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
@@ -44,7 +47,7 @@ export const importCommand = Command.make(
     if (r.leftOut.length) yield* Console.log(`Left out, for one harness only: ${r.leftOut.join(", ")}`)
     if (r.created && r.follows) yield* Console.log(`${into} follows ${source} ${r.follows}: \`tbx outdated\` lists what is added there, and \`tbx upgrade\` takes it after review.`)
     yield* Console.log(syncHint(into, r.users))
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Import skill folders, or a whole plugin folder, from a source into a plugin's recipe"))
 
 export const adaptCommand = Command.make(
@@ -60,7 +63,7 @@ export const adaptCommand = Command.make(
     for (const p of r.parts) yield* Console.log(`${p.slice(p.lastIndexOf("/") + 1)}: adjusted`)
     yield* Console.log(`${plugin} is now ${r.version}.`)
     if (r.users.length) yield* Console.log(syncHint(plugin, r.users))
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Apply a hand-edited recipe (names, descriptions): rebuild the plugin and record its new contents"))
 
 export const moveCommand = Command.make(
@@ -80,7 +83,7 @@ export const moveCommand = Command.make(
     yield* Console.log(r.emptied ? `${plugin} is empty and was removed.` : `${plugin} ${r.version(plugin)}: ${r.left} skills left.`)
     for (const l of r.toolboxLines) yield* Console.log(l)
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Move skills to another plugin, with their recipe entries; toolboxes keep every skill"))
 
 export const dropCommand = Command.make(
@@ -93,7 +96,7 @@ export const dropCommand = Command.make(
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
     if (r.mentions.length) yield* Console.log(`Still mentioned (links or names; they stay as they are):\n  ${r.mentions.join("\n  ")}`)
     if (r.users.length) yield* Console.log(syncHint(plugin, r.users))
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Remove skills from a plugin's recipe"))
 
 export const createCommand = Command.make(
@@ -108,7 +111,7 @@ export const createCommand = Command.make(
     const writes = yield* createToolbox(name, plugins.split(",").map((p) => p.trim()).filter(Boolean), description)
     yield* write(writes)
     yield* Console.log(`Created toolboxes/${name}.json`)
-  }, (effect, { store }) => provide(effect, store))
+  }, withCollection)
 ).pipe(Command.withDescription("Create a toolbox: a named list of plugins"))
 
 const editCommand = (add: boolean) =>
@@ -119,7 +122,7 @@ const editCommand = (add: boolean) =>
       const r = yield* editToolbox(name, plugin, add)
       yield* write(r.writes)
       yield* Console.log(`${name}: ${r.plugins.join(", ")}\nRun \`tbx sync\` in each project that uses ${name}.`)
-    }, (effect, { store }) => provide(effect, store))
+    }, withCollection)
   ).pipe(Command.withDescription(add ? "Add a plugin to a toolbox" : "Remove a plugin from a toolbox"))
 
 export const addPluginCommand = editCommand(true)

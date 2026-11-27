@@ -11,8 +11,7 @@ import { HARNESSES, versionChecks } from "../harness/detect.ts"
 import { toolboxList } from "../installation/legacy.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
-import { Store } from "../store/store.ts"
-import { project, store } from "./shared.ts"
+import { loadCollection, project, store } from "./shared.ts"
 
 /** The harness and manager of the calling agent, from the process tree and the environment (best effort). */
 const detectCaller = () => {
@@ -48,7 +47,7 @@ export const report = Command.make(
   Effect.fn("report")(function*({ harness, missing, note, skill, clear, project, store }) {
     const dir = path.resolve(project)
     if (Option.isSome(skill)) {
-      const s = yield* Effect.gen(function*() { return yield* Store }).pipe(Effect.provide(Store.layer(store)))
+      const s = yield* loadCollection(store)
       const name = skill.value.replace(/^.*:/, "")
       const file = path.join(s.root, "friction.jsonl")
       if (Option.isNone(note)) {
@@ -98,7 +97,7 @@ export const report = Command.make(
     const names = missing.value.split(",").map((x) => x.trim()).filter(Boolean)
     // What the pin provides, and from where. Without a collection the report is still logged.
     const owners = new Map<string, { kind: "skill" | "mcp"; plugin?: string; project?: true }>()
-    const found = yield* Effect.gen(function*() { return yield* Store }).pipe(Effect.provide(Store.layer(store)), Effect.option)
+    const found = yield* loadCollection(store).pipe(Effect.option)
     const s = Option.getOrUndefined(found)
     for (const t of s ? toolboxList(files.pin.value) : []) {
       if (!s) break

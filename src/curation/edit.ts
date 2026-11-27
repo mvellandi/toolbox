@@ -17,6 +17,7 @@ import { lastSegment, placements } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import type { Write } from "./settle.ts"
 import { json, settle } from "./settle.ts"
+import { withSchema } from "../store/schema.ts"
 
 export class EditRefused extends Schema.TaggedError<EditRefused>()("EditRefused", { reason: Schema.String }) {
   override get [CliError.userMessage]() {
@@ -272,7 +273,7 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
     if (!def.plugins.includes(from)) continue
     let plugins = def.plugins.includes(into) ? [...def.plugins] : def.plugins.flatMap((p) => (p === from ? [from, into] : [p]))
     if (emptied) plugins = plugins.filter((p) => p !== from)
-    writes.push({ path: `toolboxes/${n}.json`, data: json({ ...def, plugins }) })
+    writes.push({ path: `toolboxes/${n}.json`, data: json(withSchema("toolbox", { ...def, plugins })) })
     toolboxLines.push(`toolbox ${def.name}: ${plugins.join(", ")}`)
   }
   if (emptied) writes.push({ path: `plugins/${from}`, data: null })
@@ -335,7 +336,7 @@ export const createToolbox = Effect.fnUntraced(function*(name: string, plugins: 
   if (!plugins.length) return yield* refuse("--plugins is required")
   const known = yield* store.pluginNames
   for (const p of plugins) if (!known.includes(p)) return yield* refuse(`unknown plugin: ${p}`)
-  return [{ path: `toolboxes/${name}.json`, data: json({ name, ...(Option.isSome(description) && { description: description.value }), plugins }) }] satisfies Array<Write>
+  return [{ path: `toolboxes/${name}.json`, data: json(withSchema("toolbox", { name, ...(Option.isSome(description) && { description: description.value }), plugins })) }] satisfies Array<Write>
 })
 
 export const editToolbox = Effect.fnUntraced(function*(name: string, plugin: string, add: boolean) {
@@ -346,5 +347,5 @@ export const editToolbox = Effect.fnUntraced(function*(name: string, plugin: str
     if (def.plugins.includes(plugin)) return yield* refuse(`${name} already contains ${plugin}`)
   } else if (!def.plugins.includes(plugin)) return yield* refuse(`${name} does not contain ${plugin}`)
   const plugins = add ? [...def.plugins, plugin] : def.plugins.filter((p) => p !== plugin)
-  return { plugins, writes: [{ path: `toolboxes/${name}.json`, data: json({ ...def, plugins }) }] satisfies Array<Write> }
+  return { plugins, writes: [{ path: `toolboxes/${name}.json`, data: json(withSchema("toolbox", { ...def, plugins })) }] satisfies Array<Write> }
 })

@@ -2,13 +2,25 @@
 // and sources.json). Decoded tolerantly: fields the CLI does not read are ignored.
 import { Schema } from "effect"
 
+/** Where the JSON Schemas of collection files are published (generated from these schemas: `npm run schemas`). */
+export const SCHEMA_BASE = "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/"
+export type CollectionFileKind = "collection" | "toolbox" | "recipe" | "sources" | "server"
+export const schemaUrl = (kind: CollectionFileKind) => `${SCHEMA_BASE}${kind}.schema.json`
+/** The value with its `$schema` first, as every collection file tbx writes has it, so that editors complete and check hand edits. */
+export const withSchema = <T extends object>(kind: CollectionFileKind, value: T) => {
+  const { $schema: _, ...rest } = value as T & { $schema?: unknown }
+  return { $schema: schemaUrl(kind), ...rest }
+}
+const SchemaRef = Schema.optionalKey(Schema.String).annotate({ description: "The JSON Schema of this file, for editors" })
+
 const Names = Schema.Array(Schema.String)
 
 /** `definitions/<name>.json`: a toolbox, a named list of plugins. */
 export const ToolboxDefinition = Schema.Struct({
-  name: Schema.String,
-  description: Schema.optionalKey(Schema.String),
-  plugins: Names
+  $schema: SchemaRef,
+  name: Schema.String.annotate({ description: "The toolbox's name, as projects pin it: the file name without .json" }),
+  description: Schema.optionalKey(Schema.String).annotate({ description: "What kind of work it is for" }),
+  plugins: Names.annotate({ description: "Plugins of the collection (plugins/<name>/)" })
 })
 export type ToolboxDefinition = typeof ToolboxDefinition.Type
 
@@ -62,10 +74,11 @@ export const Source = Schema.Struct({
   protected: Schema.optionalKey(Schema.Boolean)
 })
 export type Source = typeof Source.Type
-export const SourcesFile = Schema.Struct({ sources: Schema.Record(Schema.String, Source) })
+export const SourcesFile = Schema.Struct({ $schema: SchemaRef, sources: Schema.Record(Schema.String, Source) })
 
 /** `servers/<id>.json`: a project-level MCP server. */
 export const ServerDefinition = Schema.Struct({
+  $schema: SchemaRef,
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
   server: Schema.Struct({

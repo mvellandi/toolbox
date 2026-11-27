@@ -64,11 +64,12 @@ test("collection migrate: writes the format, builds every part exact, keeps the 
   assert.equal(meta.format, 1)
   assert.equal(meta.name, "Test toolboxes")
   assert.match(meta.id, /^c-[0-9a-f]{12}$/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")), { sources: { up: { url: `file://${up}`, license: "MIT" } } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")), { $schema: "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/sources.schema.json", sources: { up: { url: `file://${up}`, license: "MIT" } } })
   assert.deepEqual(fs.readdirSync(path.join(coll, "toolboxes")), ["all.json"])
   assert.deepEqual(fs.readdirSync(path.join(coll, "plugins/p2")).sort(), ["plugin.json", "recipe.json"])
   const recipe = JSON.parse(fs.readFileSync(path.join(coll, "plugins/p2/recipe.json"), "utf8"))
   assert.deepEqual(recipe, {
+    $schema: "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/recipe.schema.json",
     about: "Why.",
     parts: [{
       source: "up",

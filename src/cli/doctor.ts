@@ -4,10 +4,9 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { Config, Console, Effect, Option } from "effect"
-import { CliError, Command } from "effect/cli"
+import { Command } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
-import { Git } from "../acquisition/git.ts"
-import { Secrets } from "../acquisition/secrets.ts"
+import { describe } from "../curation/build.ts"
 import { descriptionChars } from "../curation/contents.ts"
 import { detectHarnesses, versionChecks } from "../harness/detect.ts"
 import { inspectJournal, wouldChange } from "../installation/journal.ts"
@@ -18,28 +17,24 @@ import { readProjectFiles } from "../installation/project-files.ts"
 import { emptyHarness, fromLegacy } from "../installation/receipt.ts"
 import type { Receipt } from "../installation/receipt.ts"
 import { MARK_BEGIN, REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
-import { Store } from "../store/store.ts"
-import { project, store } from "./shared.ts"
+import { json, project, store, withCollection } from "./shared.ts"
 
 const DESCRIPTION_BUDGET_WARN = 10000
 
-const describe = (e: unknown) => {
-  const m = (e as Record<PropertyKey, unknown>)?.[CliError.userMessage]
-  return typeof m === "string" ? m : String((e as { reason?: string; message?: string })?.reason ?? (e as Error)?.message ?? e)
-}
 
 export const doctor = Command.make(
   "doctor",
-  { project, store },
-  Effect.fn("doctor")(function*({ project: projectArg }) {
-    const report: Array<string> = []
-    const ok = (m: string) => report.push(`ok    ${m}`)
-    const warn = (m: string) => report.push(`WARN  ${m}`)
-    const info = (m: string) => report.push(`info  ${m}`)
+  { project, store, json },
+  Effect.fn("doctor")(function*({ project: projectArg, json: asJson }) {
+    const report: Array<{ readonly status: "ok" | "warn" | "info"; readonly message: string }> = []
+    const ok = (message: string) => report.push({ status: "ok", message })
+    const warn = (message: string) => report.push({ status: "warn", message })
+    const info = (message: string) => report.push({ status: "info", message })
+    const print = () => Console.log(asJson ? JSON.stringify(report, null, 2) : report.map((r) => `${({ ok: "ok   ", warn: "WARN ", info: "info " })[r.status]} ${r.message}`).join("\n"))
     const dir = path.resolve(projectArg)
     if (!fs.existsSync(dir)) {
-      yield* Console.log(`WARN  no folder ${dir}`)
-      return
+      warn(`no folder ${dir}`)
+      return yield* print()
     }
     const projectDir = fs.realpathSync(dir)
     const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
@@ -154,6 +149,6 @@ export const doctor = Command.make(
 
     const hits = runningAgents(projectDir)
     if (hits.length) info(`agent processes running here: ${hits.join(", ")}`)
-    yield* Console.log(report.join("\n"))
-  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
+    yield* print()
+  }, withCollection)
 ).pipe(Command.withDescription("Check a project: install up to date with the pin, trust, git, harness versions, agent reports (changes nothing)"))

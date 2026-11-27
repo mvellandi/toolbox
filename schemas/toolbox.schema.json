@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/toolbox.schema.json",
+  "title": "toolboxes/<name>.json: a toolbox, a named list of plugins",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema of this file, for editors"
+    },
+    "name": {
+      "type": "string",
+      "description": "The toolbox's name, as projects pin it: the file name without .json"
+    },
+    "description": {
+      "type": "string",
+      "description": "What kind of work it is for"
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Plugins of the collection (plugins/<name>/)"
+    }
+  },
+  "required": [
+    "name",
+    "plugins"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/recipe.schema.json",
+  "title": "plugins/<name>/recipe.json: which upstream folders a plugin takes, and its adjustments",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema of this file, for editors"
+    },
+    "about": {
+      "type": "string",
+      "description": "What the adjustments do, and the plugin's curation policy"
+    },
+    "follows": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "path",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "description": "The upstream plugin folder this recipe was imported from whole; additions there show in tbx outdated"
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "A source id from sources.json"
+          },
+          "path": {
+            "type": "string",
+            "description": "The upstream folder or file"
+          },
+          "to": {
+            "type": "string",
+            "description": "Where it goes in the plugin, such as skills/<name>; a different last segment renames a skill"
+          },
+          "revision": {
+            "type": "string",
+            "description": "A git commit, or a vendor snapshot"
+          },
+          "input": {
+            "type": "string",
+            "description": "What was taken: git:<tree or blob id>"
+          },
+          "output": {
+            "type": "string",
+            "description": "What the build made of it: t1:<sha256> (t0: from the legacy CLI)"
+          },
+          "importedAt": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "required": [
+          "source",
+          "path",
+          "to",
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "names": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "A skill name in backticks or bold, replaced across the plugin: old name to new"
+    },
+    "descriptions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "A skill's frontmatter description, replaced: skill to new description"
+    },
+    "summaries": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "One-line summaries for tbx skills and .agents/toolbox.md"
+    }
+  },
+  "required": [
+    "parts"
+  ],
+  "additionalProperties": false
+}

@@ -2,12 +2,10 @@ import { Console, Effect, Option, Path, Schema } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import { writeFolder } from "../acquisition/folder.ts"
 import { render } from "../packages/problem.ts"
-import { Git } from "../acquisition/git.ts"
 import type { PluginBuild } from "../curation/build.ts"
 import { buildPlugins, cacheBuilds, stateCounts } from "../curation/build.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { Secrets } from "../acquisition/secrets.ts"
-import { json, store } from "./shared.ts"
+import { json, store, withCollection } from "./shared.ts"
 
 export class BuildIncomplete extends Schema.TaggedError<BuildIncomplete>()("BuildIncomplete", {
   blocked: Schema.Array(Schema.String)
@@ -68,5 +66,5 @@ export const build = Command.make(
     }
     const blocked = builds.filter((b) => !b.folder).map((b) => b.plugin)
     if (blocked.length) return yield* new BuildIncomplete({ blocked })
-  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
+  }, withCollection)
 ).pipe(Command.withDescription("Build plugins from their recipes into the cache, and report each part as exact, adjusted, drifted or blocked"))

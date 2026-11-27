@@ -4,7 +4,7 @@ import { catalogEntries } from "../curation/catalog.ts"
 import type { CatalogEntry } from "../curation/catalog.ts"
 import { CatalogMissing } from "../store/errors.ts"
 import { Store } from "../store/store.ts"
-import { json, store } from "./shared.ts"
+import { json, store, withCollection } from "./shared.ts"
 
 const short = (sha: string) => sha.slice(0, 7)
 const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
@@ -111,5 +111,5 @@ export const catalog = Command.make(
       const matching = words.length ? ` match "${words.join(" ")}"` : ""
       yield* Console.log(`\n${rows.length} of ${all.length} entries${matching}. Whole entries: add --full. File: ${path.join(s.root, "CATALOG.md")}`)
     }
-  }, (effect, { store }) => Effect.provide(effect, Store.layer(store)))
+  }, withCollection)
 ).pipe(Command.withDescription("Search CATALOG.md: sources, skills, tools and overlaps, with what the collection took from each"))

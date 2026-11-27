@@ -29,8 +29,10 @@
     "build": "node build.mjs",
     "size": "node scripts/check-size.mjs",
     "test": "node --test test/*.test.ts",
-    "check": "npm run typecheck && npm run build && npm run size && npm run pack:check && npm test",
-    "pack:check": "node scripts/check-pack.mjs"
+    "check": "npm run typecheck && npm run schemas:check && npm run build && npm run size && npm run pack:check && npm test",
+    "pack:check": "node scripts/check-pack.mjs",
+    "schemas": "node scripts/schemas.ts",
+    "schemas:check": "node scripts/schemas.ts --check"
   },
   "dependencies": {
     "@effect/platform-node": "4.1.6",

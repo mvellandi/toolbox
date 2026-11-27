@@ -5,18 +5,18 @@ import { Schema } from "effect"
 import type { Adapt, Upstream, UpstreamPart } from "./schema.ts"
 
 export const RecipePart = Schema.Struct({
-  source: Schema.String,
+  source: Schema.String.annotate({ description: "A source id from sources.json" }),
   /** The upstream folder. */
-  path: Schema.String,
+  path: Schema.String.annotate({ description: "The upstream folder or file" }),
   /** Where it goes in the plugin, such as `skills/<name>`. */
-  to: Schema.String,
+  to: Schema.String.annotate({ description: "Where it goes in the plugin, such as skills/<name>; a different last segment renames a skill" }),
   /** A git commit, or a vendor snapshot (a local identifier). */
-  revision: Schema.String,
+  revision: Schema.String.annotate({ description: "A git commit, or a vendor snapshot" }),
   /** What was taken: `git:<tree id>`. Absent in recipes converted from a legacy store. */
-  input: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.String).annotate({ description: "What was taken: git:<tree or blob id>" }),
   /** What the build made of it: `t0:` (legacy hash) or `t1:`. */
-  output: Schema.optionalKey(Schema.String),
-  importedAt: Schema.optionalKey(Schema.String)
+  output: Schema.optionalKey(Schema.String).annotate({ description: "What the build made of it: t1:<sha256> (t0: from the legacy CLI)" }),
+  importedAt: Schema.optionalKey(Schema.String).annotate({ description: "YYYY-MM-DD" })
 })
 export type RecipePart = typeof RecipePart.Type
 
@@ -31,12 +31,13 @@ export const Follows = Schema.Struct({
 export type Follows = typeof Follows.Type
 
 export const Recipe = Schema.Struct({
-  about: Schema.optionalKey(Schema.String),
-  follows: Schema.optionalKey(Follows),
+  $schema: Schema.optionalKey(Schema.String).annotate({ description: "The JSON Schema of this file, for editors" }),
+  about: Schema.optionalKey(Schema.String).annotate({ description: "What the adjustments do, and the plugin's curation policy" }),
+  follows: Schema.optionalKey(Follows).annotate({ description: "The upstream plugin folder this recipe was imported from whole; additions there show in tbx outdated" }),
   parts: Schema.Array(RecipePart),
-  names: Schema.optionalKey(Texts),
-  descriptions: Schema.optionalKey(Texts),
-  summaries: Schema.optionalKey(Texts)
+  names: Schema.optionalKey(Texts).annotate({ description: "A skill name in backticks or bold, replaced across the plugin: old name to new" }),
+  descriptions: Schema.optionalKey(Texts).annotate({ description: "A skill's frontmatter description, replaced: skill to new description" }),
+  summaries: Schema.optionalKey(Texts).annotate({ description: "One-line summaries for tbx skills and .agents/toolbox.md" })
 })
 export type Recipe = typeof Recipe.Type
 

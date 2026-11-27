@@ -2,7 +2,7 @@ import { Console, Effect, Option } from "effect"
 import { Command } from "effect/cli"
 import { descriptionChars } from "../curation/contents.ts"
 import { Store } from "../store/store.ts"
-import { store } from "./shared.ts"
+import { store, withCollection } from "./shared.ts"
 
 /** Above this, a toolbox is too big to combine with another in one project. */
 const TOOLBOX_DESCRIPTION_TARGET = 7000
@@ -23,5 +23,5 @@ export const list = Command.make(
     if (orphans.length) {
       yield* Console.log(`\nWARN  plugins in no toolbox: ${orphans.join(", ")}. Add each to a toolbox (\`tbx add-plugin\`) or drop it.`)
     }
-  }, (effect, { store }) => Effect.provide(effect, Store.layer(store)))
+  }, withCollection)
 ).pipe(Command.withDescription("Toolboxes with the size of their skill descriptions; plugins in no toolbox"))

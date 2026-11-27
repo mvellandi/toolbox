@@ -7,6 +7,7 @@ import { buildsDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { digest, partEntries, writeFolder } from "../acquisition/folder.ts"
 import { errors, render } from "../packages/problem.ts"
+import { withSchema } from "../store/schema.ts"
 import type { PluginRecipe, Recipe } from "../store/recipe.ts"
 import { buildKey, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
@@ -97,7 +98,7 @@ export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecip
     const write = options.touched.has(b.plugin) || partsChanged.length > 0
     if (options.bump.has(b.plugin) || partsChanged.length > 0) manifest = bumpVersion(r.manifest).manifest
     if (write) {
-      writes.push({ path: `plugins/${b.plugin}/recipe.json`, data: json(recipe) })
+      writes.push({ path: `plugins/${b.plugin}/recipe.json`, data: json(withSchema("recipe", recipe)) })
       if (manifest !== r.manifest) writes.push({ path: `plugins/${b.plugin}/plugin.json`, data: manifest })
       changed.push({ plugin: b.plugin, version: manifestVersion(manifest), parts: partsChanged })
     }

@@ -23,8 +23,13 @@ function setup() {
     assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}${r.stdout}`)
     return r.stdout
   }
-  const json = (rel: string) => JSON.parse(fs.readFileSync(path.join(coll, rel), "utf8"))
-  return { root, up, commit, store, coll, env, run, ok, json }
+  // A file's contents without its $schema line (tested once, in the check test).
+  const raw = (rel: string) => JSON.parse(fs.readFileSync(path.join(coll, rel), "utf8"))
+  const json = (rel: string) => {
+    const { $schema: _, ...rest } = raw(rel)
+    return rest
+  }
+  return { root, up, commit, store, coll, env, run, ok, json, raw }
 }
 
 test("import, adapt, move, drop and toolbox edits on a collection", () => {
@@ -90,7 +95,7 @@ test("import, adapt, move, drop and toolbox edits on a collection", () => {
 })
 
 test("import of a whole plugin: each skill and every other entry is a part; built as upstream has it", () => {
-  const { up, coll, root, run, ok, json } = setup()
+  const { up, root, run, ok, json, raw } = setup()
   write(up, {
     "plugins/pl/plugin.json": { $schema: PLUGIN_SCHEMA, name: "pl", version: "1.2.0", description: "A plugin.", license: "MIT", private: true },
     "plugins/pl/LICENSE": "MIT License\n",
@@ -105,7 +110,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
 
   assert.match(run(["import", "up", "plugins/pl", "skills/tdd", "--into", "mine"]).stderr, /plugins\/pl is a plugin: import it on its own/)
   assert.match(ok(["import", "up", "plugins/pl", "--into", "mine"]), /^Created plugin mine 1\.2\.0: imported a, b from up at [0-9a-f]{7}\.\n/)
-  assert.deepEqual(json("plugins/mine/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "mine", version: "1.2.0", description: "A plugin.", license: "MIT" })
+  assert.deepEqual(raw("plugins/mine/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "mine", version: "1.2.0", description: "A plugin.", license: "MIT" })
   assert.deepEqual(json("plugins/mine/recipe.json").parts.map((p: { path: string; to: string }) => [p.path, p.to]), [
     ["plugins/pl/LICENSE", "LICENSE"], ["plugins/pl/references", "references"], ["plugins/pl/scripts", "scripts"],
     ["plugins/pl/skills/a", "skills/a"], ["plugins/pl/skills/b", "skills/b"]
@@ -146,7 +151,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
 })
 
 test("import of a harness plugin: its skills, the folders they link to and license files; harness-only parts are left out", () => {
-  const { up, root, ok, json } = setup()
+  const { up, root, ok, json, raw } = setup()
   write(up, {
     "ext/hp/.claude-plugin/plugin.json": { name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT", skills: ["./skills/eng/a"] },
     "ext/hp/.cursor-plugin/plugin.json": { name: "hp" },
@@ -161,7 +166,7 @@ test("import of a harness plugin: its skills, the folders they link to and licen
   const out = ok(["import", "up", "ext/hp", "--into", "hp"])
   assert.match(out, /^Created plugin hp 2\.0\.0: imported a from up/)
   assert.match(out, /Left out, for one harness only: \.claude-plugin, \.cursor-plugin, commands/)
-  assert.deepEqual(json("plugins/hp/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT" })
+  assert.deepEqual(raw("plugins/hp/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT" })
   assert.deepEqual(json("plugins/hp/recipe.json").parts.map((p: { to: string }) => p.to), ["LICENSE", "references", "skills/a"])
   const built = path.join(root, "built-hp")
   ok(["build", "--offline", "--out", built])
@@ -193,4 +198,31 @@ test("recipe commands give the same plugin contents as the legacy CLI", { skip: 
   const strip = (f: Record<string, string>) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "plugin.json"))
   for (const p of ["p1", "p3"]) assert.deepEqual(strip(files(path.join(out, p))), strip(files(path.join(store, "plugins", p))), p)
   assert.ok(!fs.existsSync(path.join(store, "plugins/p2")) && !fs.existsSync(path.join(coll, "plugins/p2")))
+})
+
+test("check: a consistent collection passes; misspelled keys, unknown references and bad servers are errors", () => {
+  const { coll, run, ok, raw } = setup()
+  ok(["import", "up", "skills/tdd", "--into", "p1", "--as", "test-first"])
+  ok(["create", "both", "--plugins", "p1"])
+  assert.equal(raw("toolboxes/both.json").$schema, "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/toolbox.schema.json")
+  assert.match(raw("plugins/p1/recipe.json").$schema, /recipe\.schema\.json$/)
+  assert.match(raw("sources.json").$schema, /sources\.schema\.json$/)
+  assert.match(ok(["check"]), /: no problems\.\n$/)
+
+  const recipe = raw("plugins/p1/recipe.json")
+  write(coll, {
+    "plugins/p1/recipe.json": { ...recipe, descripton: {} },
+    "toolboxes/both.json": { name: "both", plugins: ["p1", "nope"] },
+    "toolboxes/other.json": { name: "renamed", plugins: [] },
+    "servers/bad.json": { name: "bad", server: { type: "carrier-pigeon" } }
+  })
+  const r = run(["check"])
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /^error: plugins\/p1\/recipe\.json: descripton: not allowed here$/m)
+  assert.match(r.stdout, /^error: toolboxes\/both\.json: unknown plugin nope$/m)
+  assert.match(r.stdout, /^error: toolboxes\/other\.json: name renamed differs from the file name; projects pin the file name$/m)
+  assert.match(r.stdout, /^error: servers\/bad\.json: server: unknown or missing type$/m)
+  assert.match(r.stderr, /the collection has 4 error\(s\)/)
+  const problems = JSON.parse(run(["check", "--json"]).stdout) as Array<{ severity: string }>
+  assert.equal(problems.filter((p) => p.severity === "error").length, 4)
 })

@@ -1,0 +1,136 @@
+// `tbx check`: is the collection consistent? Every file decodes (strictly, so a misspelled key
+// shows), references resolve, every plugin builds from the cache and passes the package check,
+// and toolboxes keep within their description budget. Offline; it writes only to the build cache.
+import { Effect, FileSystem, Option, Path, Result, Schema } from "effect"
+import { readDiskFolder } from "../acquisition/folder.ts"
+import { serverProblem } from "../harness/mcp.ts"
+import { inspect } from "../packages/inspect.ts"
+import type { Problem } from "../packages/problem.ts"
+import { error, fromSchemaError, under, warning } from "../packages/problem.ts"
+import { Recipe } from "../store/recipe.ts"
+import { ServerDefinition, SourcesFile, ToolboxDefinition } from "../store/schema.ts"
+import { COLLECTION_FILE, CollectionFile, collectionRoot } from "../store/store.ts"
+import { buildPlugins, cacheBuilds } from "./build.ts"
+import { catalogEntries } from "./catalog.ts"
+import { descriptionChars } from "./contents.ts"
+import { collectionStore } from "./edit.ts"
+
+/** Above this, a toolbox is too big to combine with another in one project (docs/sources.md, rule 4). */
+export const TOOLBOX_DESCRIPTION_TARGET = 7000
+
+export const checkCollection = Effect.fn("checkCollection")(function*() {
+  const store = yield* collectionStore
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const problems: Array<Problem> = []
+  const root = store.root
+
+  // Files, decoded strictly: an unknown key is most likely a misspelling.
+  const decodeFile = Effect.fnUntraced(function*<S extends Schema.ConstraintDecoder<unknown>>(rel: string, schema: S, strict = true) {
+    let raw: unknown
+    try {
+      raw = JSON.parse(yield* fs.readFileString(path.join(root, rel)))
+    } catch {
+      problems.push(error(rel, "not valid JSON"))
+      return Option.none<S["Type"]>()
+    }
+    const r = Schema.decodeUnknownResult(schema, { errors: "all", onExcessProperty: strict ? "error" : "ignore" })(raw)
+    if (Result.isFailure(r)) {
+      problems.push(...fromSchemaError(r.failure, rel))
+      return Option.none<S["Type"]>()
+    }
+    return Option.some(r.success)
+  })
+  const jsonFiles = (dir: string) =>
+    fs.readDirectory(path.join(root, dir)).pipe(Effect.map((fs) => fs.filter((f) => f.endsWith(".json")).sort()), Effect.orElseSucceed(() => [] as Array<string>))
+
+  yield* decodeFile(COLLECTION_FILE, CollectionFile)
+  const sourcesFile = yield* decodeFile("sources.json", SourcesFile)
+  const sources = Option.match(sourcesFile, { onNone: () => ({}), onSome: (s) => s.sources })
+  const catalog = Option.getOrUndefined(yield* store.catalog)
+  if (catalog) {
+    const ids = new Set(catalogEntries(catalog).map((e) => e.id))
+    for (const id of Object.keys(sources)) if (!ids.has(id)) problems.push(warning("sources.json", `source ${id} has no CATALOG.md entry`))
+  }
+
+  const pluginNames = yield* store.pluginNames
+  const toolboxes: Array<{ name: string; plugins: ReadonlyArray<string> }> = []
+  for (const f of yield* jsonFiles("toolboxes")) {
+    const rel = `toolboxes/${f}`
+    const t = yield* decodeFile(rel, ToolboxDefinition)
+    if (Option.isNone(t)) continue
+    if (t.value.name !== f.slice(0, -5)) problems.push(error(rel, `name ${t.value.name} differs from the file name; projects pin the file name`))
+    for (const p of t.value.plugins) if (!pluginNames.includes(p)) problems.push(error(rel, `unknown plugin ${p}`))
+    const dup = t.value.plugins.filter((p, i) => t.value.plugins.indexOf(p) !== i)
+    if (dup.length) problems.push(warning(rel, `plugin listed twice: ${[...new Set(dup)].join(", ")}`))
+    toolboxes.push({ name: f.slice(0, -5), plugins: t.value.plugins })
+  }
+  const used = new Set(toolboxes.flatMap((t) => t.plugins))
+  for (const p of pluginNames) if (!used.has(p)) problems.push(warning(`plugins/${p}`, "in no toolbox (`tbx add-plugin <toolbox> <plugin>`, or drop it)"))
+
+  // Recipes: their sources exist and their parts do not collide. Authored plugins: the package check on disk.
+  const withRecipe = new Set<string>()
+  for (const p of pluginNames) {
+    const rel = `plugins/${p}/recipe.json`
+    if (!(yield* fs.exists(path.join(root, rel)))) {
+      const folder = yield* readDiskFolder(path.join(root, "plugins", p))
+      problems.push(...under(`plugins/${p}`, inspect(folder, { built: true }).problems))
+      continue
+    }
+    withRecipe.add(p)
+    const r = yield* decodeFile(rel, Recipe)
+    if (Option.isNone(r)) continue
+    for (const id of new Set([...r.value.parts.map((x) => x.source), ...(r.value.follows ? [r.value.follows.source] : [])])) {
+      if (!(id in sources)) problems.push(error(rel, `unknown source ${id} (not in sources.json)`))
+    }
+    const tos = r.value.parts.map((x) => x.to)
+    for (const to of new Set(tos.filter((t, i) => tos.indexOf(t) !== i))) problems.push(error(rel, `two parts go to ${to}`))
+  }
+
+  // Every recipe builds from the cache, and the built plugin passes the package check.
+  const all = (yield* store.recipes).filter((r) => withRecipe.has(r.plugin))
+  const builds = yield* buildPlugins(all, { sources: yield* store.sources, all, fetch: false, collectionRoot: collectionRoot(store) })
+  yield* cacheBuilds(builds)
+  for (const b of builds) {
+    const at = `plugins/${b.plugin}`
+    for (const p of b.parts) {
+      const where = `${at}: ${p.to}`
+      if (p.state === "blocked") {
+        const offline = /offline|not in the cache/.test(p.reason ?? "")
+        problems.push(offline ? warning(where, `not in the source cache; run \`tbx build\` (${p.reason})`) : error(where, p.reason ?? "cannot be built"))
+      } else if (p.state === "drifted") problems.push(warning(where, "upstream differs from the recorded input; review it with `tbx upgrade`"))
+      else if (p.state === "adjusted") problems.push(warning(where, `built contents differ from the recorded output; run \`tbx adapt ${b.plugin}\``))
+    }
+    problems.push(...under(at, b.problems ?? []))
+  }
+
+  // Toolboxes: within the description budget, and no skill name in two of their plugins.
+  const built = new Set(builds.filter((b) => b.folder).map((b) => b.plugin))
+  const ready = (p: string) => built.has(p) || !withRecipe.has(p)
+  for (const t of toolboxes) {
+    const plugins = t.plugins.filter((p) => pluginNames.includes(p))
+    if (!plugins.every(ready)) continue
+    const chars = yield* descriptionChars(plugins).pipe(Effect.orElseSucceed(() => 0))
+    if (chars > TOOLBOX_DESCRIPTION_TARGET) problems.push(warning(`toolboxes/${t.name}.json`, `skill descriptions: ${chars} characters, above ${TOOLBOX_DESCRIPTION_TARGET}: too big to combine with another toolbox`))
+    const owner = new Map<string, string>()
+    for (const p of plugins) {
+      const plugin = yield* store.plugin(p).pipe(Effect.orElseSucceed(() => Option.none()))
+      for (const k of Option.isSome(plugin) ? plugin.value.skills : []) {
+        const other = owner.get(k.name)
+        if (other) problems.push(warning(`toolboxes/${t.name}.json`, `skill ${k.name} is in ${other} and ${p}: agents see two skills of one name`))
+        else owner.set(k.name, p)
+      }
+    }
+  }
+
+  // Project MCP servers.
+  for (const f of yield* jsonFiles("servers")) {
+    const rel = `servers/${f}`
+    const d = yield* decodeFile(rel, ServerDefinition, false)
+    if (Option.isNone(d)) continue
+    if (d.value.name !== f.slice(0, -5)) problems.push(warning(rel, `name ${d.value.name} differs from the file name`))
+    const why = serverProblem(d.value.server)
+    if (why) problems.push(error(rel, `server: ${why}`))
+  }
+  return problems
+})

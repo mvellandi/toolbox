@@ -32,7 +32,7 @@ export type Layout = "collection" | "legacy"
 
 export const COLLECTION_FILE = "toolbox-collection.json"
 export const COLLECTION_FORMAT = 1
-export const CollectionFile = Schema.Struct({ format: Schema.Unknown, id: Schema.String, name: Schema.String })
+export const CollectionFile = Schema.Struct({ $schema: Schema.optionalKey(Schema.String), format: Schema.Unknown, id: Schema.String, name: Schema.String })
 
 export const serverId = (plugin: string, server: string) => `${plugin}-${server}`.replace(/[^A-Za-z0-9_-]/g, "-")
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)

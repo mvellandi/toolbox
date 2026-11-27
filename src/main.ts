@@ -5,6 +5,7 @@ import { Command } from "effect/cli"
 import { agentSkill } from "./cli/agent-skill.ts"
 import { build } from "./cli/build.ts"
 import { catalog } from "./cli/catalog.ts"
+import { check } from "./cli/check.ts"
 import { doctor } from "./cli/doctor.ts"
 import { clear, mcp, recoverCommand, sync, trust, use, worktreeCreated } from "./cli/install.ts"
 import { collection } from "./cli/collection.ts"
@@ -31,6 +32,7 @@ const tbx = Command.make("tbx").pipe(
     clear,
     collection,
     createCommand,
+    check,
     doctor,
     dropCommand,
     importCommand,
