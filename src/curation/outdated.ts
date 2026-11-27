@@ -94,10 +94,13 @@ const partStatus = Effect.fnUntraced(function*(repo: string, head: string, plugi
   const store = yield* Store
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const dir = path.join(store.root, "plugins", plugin, part.local)
-  const exists = yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false))
   const upstream = yield* upstreamState(repo, part, head)
-  const local = !exists ? "missing" as const : (yield* treeHash(dir).pipe(Effect.orElseSucceed(() => ""))) === part.hash ? "unchanged" as const : "changed" as const
+  // A legacy store holds copies that may have been edited; a collection holds none (builds are made from recipes).
+  const dir = path.join(store.root, "plugins", plugin, part.local)
+  const exists = store.layout === "collection" || (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false)))
+  const local = !exists ? "missing" as const
+    : store.layout === "collection" || (yield* treeHash(dir).pipe(Effect.orElseSucceed(() => ""))) === part.hash ? "unchanged" as const
+    : "changed" as const
   const extra: { adaptStale?: Array<string>; adaptUnreadable?: Array<string>; codeChanged?: Array<string>; licenseChanged?: Array<string> } = {}
   if (upstream === "changed") {
     // adapt.json replaces this skill's description or summary: a change of purpose upstream would stay hidden.

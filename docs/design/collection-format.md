@@ -10,8 +10,8 @@ A **collection** is a git repository of recipes. It names sources, says which fo
 
 | Place | Holds | Shared? |
 |---|---|---|
-| **Collection** (a git repository, anywhere) | `toolbox-collection.json`, `sources.json`, `toolboxes/`, `servers/`, `plugins/<name>/{plugin.json, recipe.json}`, `adapters/`, `CATALOG.md` | Yes: commit and push, public or private |
-| **Cache** (`$XDG_CACHE_HOME/toolbox`, default `~/.cache/toolbox`) | `sources/<id>.git` (blobless clones), `sources/<id>.snapshots` (vendor snapshots), `builds/<plugin>/<digest>/` (built plugins), `npm.json` | No. Rebuilt from the collection, except vendor snapshots (see "Paid sources") |
+| **Collection** (a git repository, anywhere) | `toolbox-collection.json`, `sources.json`, `toolboxes/`, `servers/`, `plugins/<name>/{plugin.json, recipe.json}` (or an authored plugin as a plain folder), `adapters/`, `CATALOG.md` | Yes: commit and push, public or private |
+| **Cache** (`$XDG_CACHE_HOME/toolbox`, default `~/.cache/toolbox`) | `sources/<id>.git` (blobless clones), `sources/<id>.snapshots` (vendor snapshots), `builds/<plugin>/<key>/` (built plugins), `npm.json` | No. Rebuilt from the collection, except vendor snapshots (see "Paid sources") |
 | **State** (`$XDG_STATE_HOME/toolbox`, default `~/.local/state/toolbox`) | Recovery journals, token-to-host approvals | No |
 | **Config** (`$XDG_CONFIG_HOME/toolbox/config.json`) | Which collection is active; the model reviewer | No |
 | **Secrets** | Vendor tokens: macOS Keychain, Linux Secret Service | No |
@@ -93,6 +93,10 @@ Replaces today's `upstream.json` and `adapt.json`, which always travel together:
 
 Vendor adapters as data. The ones the CLI ships live in the CLI repository's `adapters/`. A collection may add its own in the same format, and a collection's adapter wins for its id. Each file names the vendor, its home page, where to buy a membership, its terms, the request (host, path, where the token goes) and how to read the response. Phase 3 defines the format, with the notes for users (plan, phase 3).
 
+### Authored plugins
+
+A plugin folder without `recipe.json` is authored: it is read as it is, like a legacy store's plugin. Migration copies the legacy store's authored plugins (`mp`, `demo-tools`) this way, so the migrated collection works at once. Plugins the owner maintains then move to the owner's skills repository and are imported from it (decision 3).
+
 ### `CATALOG.md`
 
 Unchanged, at the collection root.
@@ -105,7 +109,7 @@ Unchanged, at the collection root.
 2. Compare it with `input`. A different input means `drifted` for a vendor source, or a broken cache for a git source.
 3. Copy the parts to their `to` paths; set `name` in each renamed skill's frontmatter; apply `descriptions`; rewrite links between plugins.
 4. Add `plugin.json`. Compute the output digest and compare it with `output`.
-5. Store the plugin under `builds/<plugin>/<digest>/` and point the plugin's current build at it.
+5. Store the plugin under `builds/<plugin>/<key>/`. The key is a digest of everything the build reads: `plugin.json`, each part's source, path, `to` and revision, `names`, `descriptions`, and where sibling skills of the same sources live. So a changed recipe never finds a stale build, and reading a plugin needs no pointer: commands compute the key and read that folder, or say "not built, run `tbx build`". Summaries, `about` and recorded digests do not change the build and are not in the key.
 
 Each part is reported as `exact` (input and output match), `drifted` (the input changed: re-review, as in `upgrade`) or `blocked` (no access, for example a missing token, or the revision is no longer anywhere). `sync` runs `build` for plugins the cache lacks. `outdated` and `upgrade` work as today, on recipes instead of plugin copies.
 
@@ -120,7 +124,7 @@ Vendors serve only their latest content, so a snapshot commit is a local identif
 - writes `toolbox-collection.json`, `sources.json` (without `protected`), `toolboxes/` (from `definitions/`), `servers/` and `CATALOG.md`;
 - writes `plugin.json` and `recipe.json` for each plugin that has `upstream.json`. `input` digests come from the source cache; a part whose revision is missing from the cache is listed;
 - builds every migrated plugin and compares each output with the old `hash`, listing `exact` and anything else;
-- lists plugins without provenance (`mp`, `demo-tools`): they are authored, not imported. `mp` moves to the public skills repository first (`mvellandi/skills`) and is then imported from it. `demo-tools` becomes the synthetic test fixture that `verify` uses.
+- copies plugins without provenance (`mp`, `demo-tools`) as plain folders and lists them: they are authored, not imported. `mp` then moves to the public skills repository (`mvellandi/skills`) and is imported from it. `demo-tools` becomes the synthetic test fixture that `verify` uses.
 
 The old store is not changed. It is archived after phase 5 (`mvellandi/toolboxes` stays private).
 

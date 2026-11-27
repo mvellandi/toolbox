@@ -2,15 +2,14 @@
 // adjusted (name, links, names, description) and placed at its `to` path; plugin.json is
 // added from the collection. Each part is reported as exact, adjusted, drifted or blocked.
 import { Effect, FileSystem, Option, Path } from "effect"
-import { cacheDir } from "../acquisition/cache.ts"
+import { buildsDir, cacheDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
-import { digest, legacyDigest, readFolder } from "../acquisition/folder.ts"
+import { digest, legacyDigest, readFolder, writeFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
+import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
+import { buildKey, lastSegment, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
-import type { Placement } from "./adjust.ts"
 import { adjustMarkdown, setDescription, setSkillName } from "./adjust.ts"
-import type { Recipe, RecipePart } from "./recipe.ts"
-import { lastSegment } from "./recipe.ts"
 
 /**
  * - `exact`: the input and the output match the recipe.
@@ -32,17 +31,12 @@ export interface PartReport {
 
 export interface PluginBuild {
   readonly plugin: string
+  /** The cache key (see `buildKey`): builds/<plugin>/<key>. */
+  readonly key: string
   readonly parts: ReadonlyArray<PartReport>
   /** The built plugin; absent when a part is blocked. */
   readonly folder?: Folder
   readonly digest?: string
-}
-
-export interface PluginRecipe {
-  readonly plugin: string
-  readonly recipe: Recipe
-  /** plugin.json, as the collection holds it. */
-  readonly manifest: Uint8Array
 }
 
 export interface BuildOptions {
@@ -51,19 +45,6 @@ export interface BuildOptions {
   readonly all: ReadonlyArray<PluginRecipe>
   /** Download what the cache lacks (blobs, newer branches, a missing clone). */
   readonly fetch: boolean
-}
-
-/** Upstream skill name to placement, per source, over the whole collection (later parts win, as in the legacy CLI). */
-export const placements = (all: ReadonlyArray<PluginRecipe>) => {
-  const bySource = new Map<string, Map<string, Placement>>()
-  for (const { plugin, recipe } of all) {
-    for (const p of recipe.parts) {
-      const idx = bySource.get(p.source) ?? new Map<string, Placement>()
-      idx.set(lastSegment(p.path), { plugin, local: lastSegment(p.to) })
-      bySource.set(p.source, idx)
-    }
-  }
-  return bySource
 }
 
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
@@ -176,27 +157,30 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
       if (!r.folder) complete = false
       else for (const e of r.folder) entries.push({ ...e, path: `${part.to}/${e.path}` })
     }
-    if (!complete) builds.push({ plugin, parts: reports })
+    const key = buildKey(manifest, recipe, index)
+    if (!complete) builds.push({ plugin, key, parts: reports })
     else {
       const folder = entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      builds.push({ plugin, parts: reports, folder, digest: digest(folder) })
+      builds.push({ plugin, key, parts: reports, folder, digest: digest(folder) })
     }
   }
   return builds
 })
 
-/** Writes a folder to `dir` (which must not exist), through a temporary sibling and a rename. */
-export const writeFolder = Effect.fnUntraced(function*(dir: string, folder: Folder) {
+/** Puts each complete build in the cache, at builds/<plugin>/<key> (kept when already there). */
+export const cacheBuilds = Effect.fnUntraced(function*(builds: ReadonlyArray<PluginBuild>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  yield* fs.makeDirectory(path.dirname(dir), { recursive: true })
-  const tmp = `${dir}.tmp-${process.pid}-${Date.now()}`
-  yield* fs.remove(tmp, { recursive: true, force: true })
-  for (const e of folder) {
-    const file = path.join(tmp, ...e.path.split("/"))
-    yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-    if (e.mode === "link") yield* fs.symlink(decoder.decode(e.data), file)
-    else yield* fs.writeFile(file, e.data, { mode: e.mode === "exec" ? 0o755 : 0o644 })
+  const cache = yield* buildsDir
+  for (const b of builds) {
+    if (!b.folder) continue
+    const dir = path.join(cache, b.plugin, b.key)
+    if (!(yield* fs.exists(dir))) yield* writeFolder(dir, b.folder)
   }
-  yield* fs.rename(tmp, dir)
 })
+
+export const stateCounts = (b: PluginBuild) => {
+  const n = new Map<string, number>()
+  for (const p of b.parts) n.set(p.state, (n.get(p.state) ?? 0) + 1)
+  return [...n].map(([state, k]) => `${k} ${state}`).join(", ")
+}

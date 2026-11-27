@@ -10,6 +10,14 @@ export const cacheDir = Effect.gen(function*() {
   return path.join(home, ".cache", "toolbox-sources")
 })
 
+/** Built plugins: $XDG_CACHE_HOME/toolbox/builds, default ~/.cache/toolbox/builds. */
+export const buildsDir = Effect.gen(function*() {
+  const path = yield* Path.Path
+  const xdg = yield* Config.option(Config.String("XDG_CACHE_HOME"))
+  const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
+  return path.join(Option.getOrElse(Option.filter(xdg, (x) => x.startsWith("/")), () => path.join(home, ".cache")), "toolbox", "builds")
+})
+
 /** The newest fetched commit of a source, without network; None when it was never fetched. */
 export const cachedSource = Effect.fnUntraced(function*(id: string, src: Source) {
   const fs = yield* FileSystem.FileSystem

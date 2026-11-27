@@ -2,63 +2,11 @@
 // from a real git source cache. With LEGACY_TOOLBOX, the legacy CLI imports the skills first and
 // the build must reproduce its plugin folders byte for byte.
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
+import { files, git, PLUGIN_SCHEMA, storeBase, upstreamRepo, write } from "./fixtures.ts"
 import { legacy, legacySkip, tbx, tmpDir } from "./helpers.ts"
-
-const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", GIT_CONFIG_NOSYSTEM: "1" }
-const git = (dir: string, args: Array<string>) => execFileSync("git", ["-C", dir, ...args], { env: GIT_ENV, encoding: "utf8" }).trim()
-const write = (root: string, files: Record<string, unknown>) => {
-  for (const [rel, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true })
-    fs.writeFileSync(path.join(root, rel), typeof content === "string" ? content : JSON.stringify(content, null, 2))
-  }
-}
-const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-
-/** An upstream repository with two skills that link to each other, a script and a link. */
-function upstreamRepo(root: string) {
-  const up = path.join(root, "upstream")
-  git(root, ["init", "-q", "-b", "main", up])
-  git(up, ["config", "uploadpack.allowFilter", "true"])
-  git(up, ["config", "uploadpack.allowAnySHA1InWant", "true"])
-  write(up, {
-    "skills/tdd/SKILL.md": "---\nname: tdd\ndescription: >-\n  Test first.\n  Over two lines.\n---\n\n# tdd\n\nSee [helper](../helper/README.md) and [gone](../missing/x.md).\nAsk `prototype` first.\n",
-    "skills/tdd/run.sh": "#!/bin/sh\necho run\n",
-    "skills/tdd/refs/deep.md": "Back to `tdd` via ../helper/ and **prototype**.\n",
-    "skills/helper/SKILL.md": "---\nname: helper\ndescription: Helps.\n---\n\nUse `tdd` and **prototype**. Link: ../tdd/SKILL.md\n",
-    "skills/helper/README.md": "plain\n"
-  })
-  fs.chmodSync(path.join(up, "skills/tdd/run.sh"), 0o755)
-  fs.symlinkSync("SKILL.md", path.join(up, "skills/tdd/alias.md"))
-  git(up, ["add", "-A"])
-  git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "v1"])
-  return { up, commit: git(up, ["rev-parse", "HEAD"]) }
-}
-
-function storeBase(store: string, up: string) {
-  write(store, {
-    "definitions/all.json": { name: "all", plugins: ["p1", "p2"] },
-    "sources.json": { sources: { up: { url: `file://${up}`, license: "MIT" } } }
-  })
-  fs.mkdirSync(path.join(store, "plugins"), { recursive: true })
-}
-
-const files = (dir: string): Record<string, string> => {
-  const out: Record<string, string> = {}
-  const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = path.join(d, e.name), rel = path.relative(dir, p)
-      if (e.isSymbolicLink()) out[rel] = `link:${fs.readlinkSync(p)}`
-      else if (e.isDirectory()) walk(p)
-      else if (!["upstream.json", "adapt.json"].includes(e.name)) out[rel] = `${(fs.statSync(p).mode & 0o111) ? "x " : ""}${fs.readFileSync(p, "utf8")}`
-    }
-  }
-  walk(dir)
-  return out
-}
 
 test("build applies the recipe: rename, links, names, description, modes", () => {
   const root = tmpDir("tbx-build-")

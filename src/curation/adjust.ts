@@ -1,13 +1,7 @@
 // The adjustments a recipe makes to an upstream folder, as pure functions on text. Each one
 // reproduces the legacy CLI exactly (its setSkillName, setDescription and adaptPart), so that
 // a build from a recipe gives the same bytes as the plugin copies in a legacy store.
-
-/** Where an upstream skill ended up in the collection. */
-export interface Placement {
-  readonly plugin: string
-  /** The skill's folder name in that plugin. */
-  readonly local: string
-}
+import type { Placement } from "../store/recipe.ts"
 
 export interface MarkdownContext {
   /** The plugin being built. */

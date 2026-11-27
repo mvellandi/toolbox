@@ -32,3 +32,21 @@ export class CatalogMissing extends Schema.TaggedError<CatalogMissing>()("Catalo
     return "no CATALOG.md in the store"
   }
 }
+
+export class FormatUnsupported extends Schema.TaggedError<FormatUnsupported>()("FormatUnsupported", {
+  root: Schema.String,
+  format: Schema.Unknown
+}) {
+  override get [CliError.userMessage]() {
+    return `${this.root}: collection format ${String(this.format)}; this tbx reads format 1 (update tbx)`
+  }
+}
+
+/** A plugin made from a recipe whose current build is not in the cache. */
+export class PluginNotBuilt extends Schema.TaggedError<PluginNotBuilt>()("PluginNotBuilt", {
+  name: Schema.String
+}) {
+  override get [CliError.userMessage]() {
+    return `plugin ${this.name} is not built for its current recipe; run \`tbx build\``
+  }
+}

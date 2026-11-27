@@ -2,7 +2,7 @@
 // Works for blobless clones (missing blobs are fetched in one request when allowed) and for
 // vendor snapshot repositories (which have every object).
 import { createHash } from "node:crypto"
-import { Effect, Schema } from "effect"
+import { Effect, FileSystem, Path, Schema } from "effect"
 import { fetchObjects, Git } from "./git.ts"
 
 export type Mode = "file" | "exec" | "link"
@@ -104,3 +104,39 @@ export const digest = (folder: Folder) => {
   }
   return `t1:${h.digest("hex")}`
 }
+
+/** Writes a folder to `dir` (which must not exist), through a temporary sibling and a rename. */
+export const writeFolder = Effect.fnUntraced(function*(dir: string, folder: Folder) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  yield* fs.makeDirectory(path.dirname(dir), { recursive: true })
+  const tmp = `${dir}.tmp-${process.pid}-${Date.now()}`
+  yield* fs.remove(tmp, { recursive: true, force: true })
+  for (const e of folder) {
+    const file = path.join(tmp, ...e.path.split("/"))
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+    if (e.mode === "link") yield* fs.symlink(text.decode(e.data), file)
+    else yield* fs.writeFile(file, e.data, { mode: e.mode === "exec" ? 0o755 : 0o644 })
+  }
+  yield* fs.rename(tmp, dir)
+})
+
+/** A folder on disk, read into memory (links stay links; the executable bit is kept). */
+export const readDiskFolder = Effect.fnUntraced(function*(dir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const out: Array<Entry> = []
+  for (const rel of (yield* fs.readDirectory(dir, { recursive: true })).sort()) {
+    const p = path.join(dir, rel)
+    const posix = rel.split(path.sep).join("/")
+    const link = yield* fs.readLink(p).pipe(Effect.option)
+    if (link._tag === "Some") {
+      out.push({ path: posix, mode: "link", data: new TextEncoder().encode(link.value) })
+      continue
+    }
+    const info = yield* fs.stat(p)
+    if (info.type !== "File") continue
+    out.push({ path: posix, mode: (info.mode & 0o111) ? "exec" : "file", data: yield* fs.readFile(p) })
+  }
+  return out.sort(byPath) as Folder
+})
