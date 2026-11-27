@@ -1,0 +1,18 @@
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { Effect } from "effect"
+import { Command } from "effect/cli"
+import { status } from "./cli/status.ts"
+
+declare const TBX_VERSION: string
+
+const tbx = Command.make("tbx").pipe(
+  Command.withDescription("Install curated toolboxes of agent skills and MCP servers into projects"),
+  Command.withSubcommands([status])
+)
+
+tbx.pipe(
+  Command.run({ version: typeof TBX_VERSION === "string" ? TBX_VERSION : "dev" }),
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain({ disableErrorReporting: true })
+)

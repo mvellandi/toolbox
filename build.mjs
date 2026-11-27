@@ -1,0 +1,43 @@
+// Bundles the CLI into one file with no runtime npm dependencies: dist/tbx.mjs.
+import { build } from "esbuild"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+const result = await build({
+  entryPoints: ["src/main.ts"],
+  outfile: "dist/tbx.mjs",
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22.19",
+  minify: true,
+  legalComments: "eof",
+  metafile: true,
+  define: { TBX_VERSION: JSON.stringify(pkg.version) },
+  banner: {
+    js: [
+      "#!/usr/bin/env node",
+      // Some bundled CommonJS code calls require() for Node built-ins.
+      'import { createRequire as __tbxCreateRequire } from "node:module"; const require = __tbxCreateRequire(import.meta.url);'
+    ].join("\n")
+  }
+})
+// Licenses of the npm packages inside the bundle, shipped next to it.
+const packages = new Set()
+for (const input of Object.keys(result.metafile.inputs)) {
+  const m = input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//)
+  if (m) packages.add(m[1])
+}
+const notices = [...packages].sort().map((name) => {
+  const dir = `node_modules/${name}`
+  const meta = JSON.parse(readFileSync(`${dir}/package.json`, "utf8"))
+  const file = ["LICENSE", "LICENSE.md", "LICENSE.txt", "license"].find((f) => existsSync(`${dir}/${f}`))
+  const extra = existsSync(`${dir}/THIRD_PARTY_NOTICES.md`) ? `\n${readFileSync(`${dir}/THIRD_PARTY_NOTICES.md`, "utf8")}` : ""
+  return `${name}@${meta.version} (${meta.license})\n\n${file ? readFileSync(`${dir}/${file}`, "utf8").trim() : "(no license file)"}${extra}`
+})
+writeFileSync("dist/THIRD_PARTY_LICENSES.txt", `The bundled dist/tbx.mjs includes these packages.\n\n${notices.join(`\n\n${"-".repeat(72)}\n\n`)}\n`)
+
+if (process.argv.includes("--analyze")) {
+  const { analyzeMetafile } = await import("esbuild")
+  console.log(await analyzeMetafile(result.metafile, { verbose: false }))
+}
