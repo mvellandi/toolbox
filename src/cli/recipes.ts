@@ -43,7 +43,7 @@ export const importCommand = Command.make(
     if (r.dangling.length) yield* Console.log(`Links to skills that are not imported (they stay as they are):\n  ${r.dangling.join("\n  ")}`)
     yield* Console.log(syncHint(into, r.users))
   }, (effect, { store }) => provide(effect, store))
-).pipe(Command.withDescription("Import skill folders from a source into a plugin's recipe"))
+).pipe(Command.withDescription("Import skill folders, or a whole plugin folder, from a source into a plugin's recipe"))
 
 export const adaptCommand = Command.make(
   "adapt",

@@ -42,7 +42,7 @@ export const catalog = Command.make(
   "catalog",
   {
     words: Argument.String("words").pipe(Argument.withDescription("Words that every entry shown contains"), Argument.variadic()),
-    full: Flag.Boolean("full").pipe(Flag.withDescription("Whole entries, with what the store holds per part"), Flag.withDefault(false)),
+    full: Flag.Boolean("full").pipe(Flag.withDescription("Whole entries, with what the collection holds per part"), Flag.withDefault(false)),
     json,
     store
   },
@@ -112,4 +112,4 @@ export const catalog = Command.make(
       yield* Console.log(`\n${rows.length} of ${all.length} entries${matching}. Whole entries: add --full. File: ${path.join(s.root, "CATALOG.md")}`)
     }
   }, (effect, { store }) => Effect.provide(effect, Store.layer(store)))
-).pipe(Command.withDescription("Search CATALOG.md: sources, skills, tools and overlaps, with what the store took from each"))
+).pipe(Command.withDescription("Search CATALOG.md: sources, skills, tools and overlaps, with what the collection took from each"))

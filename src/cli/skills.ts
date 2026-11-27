@@ -10,7 +10,7 @@ import { UnknownToolbox } from "../store/errors.ts"
 import { json, project, store } from "./shared.ts"
 
 const toolbox = Flag.String("toolbox").pipe(
-  Flag.withDescription("Toolboxes from the store, comma-separated, instead of the project's pin"),
+  Flag.withDescription("Toolboxes from the collection, comma-separated, instead of the project's pin"),
   Flag.optional
 )
 
