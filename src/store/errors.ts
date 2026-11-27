@@ -5,7 +5,7 @@ export class StoreNotFound extends Schema.TaggedError<StoreNotFound>()("StoreNot
   tried: Schema.String
 }) {
   override get [CliError.userMessage]() {
-    return `no toolbox store found (${this.tried}); pass --store <dir> or set TOOLBOX_STORE`
+    return `no toolbox store found (${this.tried}); pass --store <dir>, set TOOLBOX_COLLECTION, or create one with \`tbx collection init --dir <dir>\``
   }
 }
 

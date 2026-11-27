@@ -206,7 +206,7 @@ export const mainCheckout = (project: string) => {
 }
 
 /** Git repositories inside a project folder that is not one itself (a multi-repo project). */
-const childRepos = (project: string) => {
+export const childRepos = (project: string) => {
   const repos: Array<string> = []
   const dirs = (d: string) => {
     try {
@@ -224,7 +224,7 @@ const childRepos = (project: string) => {
 }
 
 /** Agent processes whose working folder is inside the project. */
-const runningAgents = (project: string) => {
+export const runningAgents = (project: string) => {
   const r = spawnSync("lsof", ["-d", "cwd", "-F", "pcn"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
   const hits: Array<string> = []
   let pid = 0, cmd = ""

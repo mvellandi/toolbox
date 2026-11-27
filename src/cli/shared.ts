@@ -1,7 +1,7 @@
 import { Flag } from "effect/cli"
 
 export const store = Flag.String("store").pipe(
-  Flag.withDescription("Store folder (default: TOOLBOX_STORE, else ~/toolboxes)"),
+  Flag.withDescription("Collection folder (default: TOOLBOX_COLLECTION, the config file, ~/toolbox-collection, else ~/toolboxes)"),
   Flag.optional
 )
 

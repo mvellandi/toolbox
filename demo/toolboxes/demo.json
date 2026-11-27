@@ -1,0 +1,5 @@
+{
+  "name": "demo",
+  "description": "Example toolbox that tbx verify installs into throwaway projects.",
+  "plugins": ["demo-tools"]
+}

@@ -1,11 +1,13 @@
 // `tbx report`: an agent reports what it lacks (logged in the project for `doctor`, with advice),
 // or friction with a skill (logged in the collection's friction.jsonl, the evidence that starts a
-// plugin review). The harness check against verified versions arrives with `doctor` (phase 5).
+// plugin review).
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { Console, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
+import { stateDir } from "../acquisition/approvals.ts"
+import { HARNESSES, versionChecks } from "../harness/detect.ts"
 import { toolboxList } from "../installation/legacy.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { REPORTS } from "../installation/texts.ts"
@@ -13,21 +15,6 @@ import { Store } from "../store/store.ts"
 import { project, store } from "./shared.ts"
 
 const REPORTS_FALLBACK = ".toolbox-reports.jsonl"
-const HARNESSES = [
-  { id: "claude", name: "Claude Code", adapter: true, bins: ["claude"] },
-  { id: "codex", name: "Codex", adapter: true, bins: ["codex"] },
-  { id: "kimi", name: "Kimi Code", adapter: true, bins: ["kimi"] },
-  { id: "gemini", name: "Gemini CLI", bins: ["gemini"] },
-  { id: "opencode", name: "OpenCode", bins: ["opencode"] },
-  { id: "pi", name: "Pi", bins: ["pi"] },
-  { id: "vibe", name: "Mistral Vibe", bins: ["vibe"] },
-  { id: "cursor", name: "Cursor CLI", bins: ["cursor-agent"] },
-  { id: "copilot", name: "GitHub Copilot CLI", bins: ["copilot"] },
-  { id: "droid", name: "Factory Droid", bins: ["droid"] },
-  { id: "qwen", name: "Qwen Code", bins: ["qwen"] },
-  { id: "amp", name: "Amp", bins: ["amp"] },
-  { id: "goose", name: "Goose", bins: ["goose"] }
-] as const
 
 /** The harness and manager of the calling agent, from the process tree and the environment (best effort). */
 const detectCaller = () => {
@@ -60,10 +47,10 @@ export const report = Command.make(
     project,
     store
   },
-  Effect.fn("report")(function*({ harness, missing, note, skill, clear, project }) {
+  Effect.fn("report")(function*({ harness, missing, note, skill, clear, project, store }) {
     const dir = path.resolve(project)
-    const s = yield* Store
     if (Option.isSome(skill)) {
+      const s = yield* Effect.gen(function*() { return yield* Store }).pipe(Effect.provide(Store.layer(store)))
       const name = skill.value.replace(/^.*:/, "")
       const file = path.join(s.root, "friction.jsonl")
       if (Option.isNone(note)) {
@@ -111,9 +98,12 @@ export const report = Command.make(
       return
     }
     const names = missing.value.split(",").map((x) => x.trim()).filter(Boolean)
-    // What the pin provides, and from where.
+    // What the pin provides, and from where. Without a collection the report is still logged.
     const owners = new Map<string, { kind: "skill" | "mcp"; plugin?: string; project?: true }>()
-    for (const t of toolboxList(files.pin.value)) {
+    const found = yield* Effect.gen(function*() { return yield* Store }).pipe(Effect.provide(Store.layer(store)), Effect.option)
+    const s = Option.getOrUndefined(found)
+    for (const t of s ? toolboxList(files.pin.value) : []) {
+      if (!s) break
       if (!(yield* s.hasToolbox(t))) continue
       for (const p of (yield* s.toolbox(t)).plugins) {
         const found = yield* s.plugin(p).pipe(Effect.orElseSucceed(() => Option.none()))
@@ -140,7 +130,12 @@ export const report = Command.make(
       }
     }
     const out = [logged ? `Recorded: ${entry.harness}${entry.manager ? ` in ${entry.manager}` : ""} is missing ${names.join(", ")}.` : "Could not log the report (the sandbox allows no writes here); pass this advice to the user."]
-    if (!known || !("adapter" in known)) out.push(`- tbx has no adapter for ${known?.name ?? h}: it does not set up MCP servers or trust for it. It gets AGENTS.md, and the skills in .agents/skills/ if it reads that folder.`)
+    const versionIds = ({ claude: ["claude"], codex: ["codex"], kimi: entry.manager === "t3" ? ["kimi-t3"] : ["kimi", "kimi-t3"] } as Record<string, Array<string>>)[entry.harness]
+    const home = process.env.HOME ?? ""
+    for (const v of versionIds ? versionChecks(yield* stateDir, home, versionIds) : []) {
+      if (v.cmp > 0) out.push(`- ${v.name} ${v.installed} is newer than the verified ${v.verified}: a vendor change is a likely cause (\`tbx verify\` checks the harness facts).`)
+    }
+    if (!known?.adapter) out.push(`- tbx has no adapter for ${known?.name ?? h}: it does not set up MCP servers or trust for it. It gets AGENTS.md, and the skills in .agents/skills/ if it reads that folder.`)
     for (const name of names) {
       const o = owners.get(name) ?? owners.get(name.replace(/^.*:/, "")) ?? owners.get(normServer(name))
       if (!o) out.push(`- ${name}: not something this toolbox provides.`)
@@ -149,7 +144,7 @@ export const report = Command.make(
         let vars: Array<string> = []
         if (o.project) {
           try {
-            vars = Object.keys((JSON.parse(fs.readFileSync(path.join(s.root, "servers", `${name}.json`), "utf8")) as { env?: Record<string, string> }).env ?? {})
+            vars = Object.keys((JSON.parse(fs.readFileSync(path.join(s?.root ?? "", "servers", `${name}.json`), "utf8")) as { env?: Record<string, string> }).env ?? {})
           } catch {
             vars = []
           }
@@ -159,5 +154,5 @@ export const report = Command.make(
     }
     out.push("Next: run `tbx sync` in a terminal in this folder, then start a new session.")
     yield* Console.log(out.join("\n"))
-  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store))))
+  })
 ).pipe(Command.withDescription("For agents: report missing skills or MCP servers (with advice), or log friction with a skill"))

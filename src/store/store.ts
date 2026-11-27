@@ -61,7 +61,8 @@ export class Store extends Context.Service<Store, {
   readonly catalog: Effect.Effect<Option.Option<string>, StoreFileInvalid>
 }>()("toolbox/store/Store") {
   /**
-   * The collection at `--store`, else TOOLBOX_COLLECTION, else TOOLBOX_STORE, else ~/toolboxes.
+   * The collection at `--store`, else TOOLBOX_COLLECTION, else TOOLBOX_STORE, else "collection" in
+   * $XDG_CONFIG_HOME/toolbox/config.json, else ~/toolbox-collection, else a legacy ~/toolboxes.
    * A collection has `toolbox-collection.json`; a legacy store has `definitions/`.
    */
   static readonly layer = (storeFlag: Option.Option<string>) =>
@@ -73,10 +74,23 @@ export class Store extends Context.Service<Store, {
         const collectionEnv = yield* Config.option(Config.String("TOOLBOX_COLLECTION"))
         const storeEnv = yield* Config.option(Config.String("TOOLBOX_STORE"))
         const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
-        const candidate = Option.getOrUndefined(storeFlag) ?? Option.getOrUndefined(collectionEnv) ?? Option.getOrUndefined(storeEnv) ??
-          (home && path.join(home, "toolboxes"))
-        const root = candidate ? path.resolve(candidate) : ""
+        const xdgConfig = Option.filter(yield* Config.option(Config.String("XDG_CONFIG_HOME")), (x) => x.startsWith("/"))
         const exists = (p: string) => fs.exists(p).pipe(Effect.orElseSucceed(() => false))
+        // The user config's "collection", then ~/toolbox-collection, then a legacy ~/toolboxes.
+        const configured = yield* fs.readFileString(path.join(Option.getOrElse(xdgConfig, () => path.join(home, ".config")), "toolbox", "config.json")).pipe(
+          Effect.map((t) => {
+            try {
+              const c = (JSON.parse(t) as { collection?: unknown }).collection
+              return typeof c === "string" ? c.replace(/^~(?=\/)/, home) : undefined
+            } catch {
+              return undefined
+            }
+          }),
+          Effect.orElseSucceed(() => undefined)
+        )
+        const fallback = home ? ((yield* exists(path.join(home, "toolbox-collection", COLLECTION_FILE))) ? path.join(home, "toolbox-collection") : path.join(home, "toolboxes")) : undefined
+        const candidate = Option.getOrUndefined(storeFlag) ?? Option.getOrUndefined(collectionEnv) ?? Option.getOrUndefined(storeEnv) ?? configured ?? fallback
+        const root = candidate ? path.resolve(candidate) : ""
         if (root && (yield* exists(path.join(root, COLLECTION_FILE)))) {
           const file = path.join(root, COLLECTION_FILE)
           const meta = yield* fs.readFileString(file).pipe(

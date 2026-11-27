@@ -1,0 +1,66 @@
+{
+  "about": "Versions of harnesses and managers that the facts in docs/harnesses.md were verified with. `tbx doctor` compares installed versions with these; `tbx verify --record` saves a user's own verified versions in $XDG_STATE_HOME/toolbox/harnesses.json, which take precedence. `verifyModel` is the model `tbx verify` uses (the self-check depends on the model).",
+  "entries": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "detect": {
+        "cmd": [
+          "claude",
+          "--version"
+        ]
+      },
+      "verified": "2.1.332",
+      "verifiedOn": "2026-11-25",
+      "verifyModel": "haiku",
+      "slowMcp": "loads"
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "detect": {
+        "cmd": [
+          "codex",
+          "--version"
+        ]
+      },
+      "verified": "0.172.0",
+      "verifiedOn": "2026-11-25",
+      "slowMcp": "dropped"
+    },
+    {
+      "id": "kimi-t3",
+      "name": "Kimi Code (T3 bundle)",
+      "detect": {
+        "newestDirIn": "~/.t3/tools/kimi-code"
+      },
+      "verified": "2.8.0",
+      "verifiedOn": "2026-11-25",
+      "verifyModel": "kimi-code/k3",
+      "slowMcp": "loads"
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi Code (own install)",
+      "detect": {
+        "cmd": [
+          "kimi",
+          "--version"
+        ]
+      },
+      "verified": "2.7.3",
+      "verifiedOn": "2026-11-25",
+      "note": "Not installed on 2026-11-25; facts were verified with the T3 bundle.",
+      "verifyModel": "kimi-code/k3"
+    },
+    {
+      "id": "t3",
+      "name": "T3 Code",
+      "detect": {
+        "plist": "/Applications/T3 Code (Beta).app/Contents/Info.plist"
+      },
+      "verified": "0.1.12",
+      "verifiedOn": "2026-11-25"
+    }
+  ]
+}

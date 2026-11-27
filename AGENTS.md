@@ -4,7 +4,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 
 ## Commands
 
-- `npm run check`: typecheck (TypeScript 7), bundle (`dist/tbx.mjs`), size budget, tests. Run it before every commit.
+- `npm run check`: typecheck (TypeScript 7), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
 - `LEGACY_TOOLBOX=$HOME/toolboxes/bin/toolbox.mjs node --test test/*.test.ts`: the same tests plus the comparisons with the legacy CLI, which is the oracle during the port. CI skips those (the legacy CLI is private); run them locally for every command you port.
 - On the owner's machine, also compare with the real store, read-only commands only: run `node ~/toolboxes/bin/toolbox.mjs <cmd>` and `./dist/tbx.mjs <cmd>`, replace `` `toolbox `` with `` `tbx `` in the legacy output, and diff. In zsh, capture exit codes without `PIPESTATUS` (write output to a file first).
 
@@ -36,4 +36,5 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 - `src/curation/`: toolbox contents, catalog, outdated; recipe adjustments (pure functions, ported exactly from the legacy CLI), `build`, `settle` (rebuild what a recipe change touches, record outputs, bump versions) and the edit operations (`edit.ts`). Commands that change a collection refuse a legacy store. The model reviewer is a port (`reviewer.ts`), configured per user.
 - `src/acquisition/`: vendor adapters (`adapter.ts`, data in `adapters/`), the connector (`vendor.ts`), credential store (`secrets.ts`), token-to-host approvals, npm versions; git (offline by default; `clone`, `fetchBranches` and `fetchObjects` are the network calls, with a deadline and one retry), source cache, folders read from git into memory, digests.
 - `src/installation/`: project files (pin, legacy locks, receipt), status, the planner (`plan.ts`: reads everything, refuses before writing) and the journaled writer (`journal.ts`: synchronous file calls on purpose; `TBX_FAIL_AT`/`TBX_FAULT_AT` inject faults in tests).
-- `src/harness/`: MCP translation per harness and the Codex TOML blocks.
+- `src/harness/`: MCP translation per harness, the Codex TOML blocks, harness detection and the verified versions (`harnesses.json`, facts in `docs/harnesses.md`).
+- `demo/`: the demo collection `tbx verify` installs, also a test fixture.
