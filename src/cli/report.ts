@@ -10,11 +10,9 @@ import { stateDir } from "../acquisition/approvals.ts"
 import { HARNESSES, versionChecks } from "../harness/detect.ts"
 import { toolboxList } from "../installation/legacy.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
-import { REPORTS } from "../installation/texts.ts"
+import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
 import { Store } from "../store/store.ts"
 import { project, store } from "./shared.ts"
-
-const REPORTS_FALLBACK = ".toolbox-reports.jsonl"
 
 /** The harness and manager of the calling agent, from the process tree and the environment (best effort). */
 const detectCaller = () => {

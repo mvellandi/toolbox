@@ -17,7 +17,7 @@ import { childRepos, gitCommonDir, kimiTrustFile, mainCheckout, plan, runningAge
 import { readProjectFiles } from "../installation/project-files.ts"
 import { emptyHarness, fromLegacy } from "../installation/receipt.ts"
 import type { Receipt } from "../installation/receipt.ts"
-import { MARK_BEGIN, REPORTS } from "../installation/texts.ts"
+import { MARK_BEGIN, REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
 import { Store } from "../store/store.ts"
 import { project, store } from "./shared.ts"
 
@@ -81,7 +81,7 @@ export const doctor = Command.make(
 
     // Reports from agents (tbx report), newest first, last 14 days.
     const since = Date.now() - 14 * 864e5
-    const reports = [REPORTS, ".toolbox-reports.jsonl"].flatMap((rel) => {
+    const reports = [REPORTS, REPORTS_FALLBACK].flatMap((rel) => {
       try {
         return fs.readFileSync(path.join(projectDir, rel), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { at: string; harness: string; manager?: string; folder: string; missing: Array<string> })
       } catch {

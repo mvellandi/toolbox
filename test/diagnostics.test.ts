@@ -101,6 +101,25 @@ if (prompt.startsWith("Diagnostic")) {
   assert.equal(own.entries[0].id, "claude")
   assert.equal(own.entries[0].verified, "2.1.332")
 
+  // A fake Codex whose sandbox protects .agents/, as Codex's does: its report lands in the fallback file.
+  fs.writeFileSync(path.join(m.bin, "codex"), `#!/usr/bin/env node
+const fs = require("node:fs"), { execFileSync } = require("node:child_process")
+const a = process.argv.slice(2)
+if (a[0] === "--version") { console.log("codex-cli 0.172.0"); process.exit(0) }
+const out = a[a.indexOf("-o") + 1], prompt = a[a.length - 1]
+const home = require("node:os").homedir()
+const trusted = fs.readFileSync(home + "/.codex/config.toml", "utf8").includes("[projects." + JSON.stringify(process.cwd()) + "]")
+if (prompt.startsWith("Diagnostic")) {
+  const servers = trusted ? [...fs.readFileSync(".codex/config.toml", "utf8").matchAll(/^\\[mcp_servers\\."?([\\w-]+)"?\\]/gm)].map((m) => m[1].replace(/-/g, "_")) : []
+  fs.writeFileSync(out, JSON.stringify({ skills: ["word-count"], mcpServers: servers, nameOnly: [] }))
+} else {
+  fs.chmodSync(".agents", 0o555)
+  try { execFileSync("tbx", ["report", "--harness", "codex", "--missing", "demo-tools-info"], { stdio: "ignore" }) } finally { fs.chmodSync(".agents", 0o755) }
+  fs.writeFileSync(out, "A throwaway project. demo-tools-info is missing.")
+}
+`, { mode: 0o755 })
+  assert.match(ok(tbx(["verify", "--harness", "codex"], m.env), "verify codex"), /Codex\s+0\.172\.0\s+ok\s+ok \(reported demo-tools-info\)/)
+
   // verify --project: the same fake harness in a real project.
   ok(tbx(["use", "demo", "--project", m.project, "--store", DEMO], m.env), "use")
   assert.match(ok(tbx(["verify", "--harness", "claude", "--project", m.project, "--store", DEMO], m.env), "project"), /ok {4}Claude Code: all 1 skills and 1 MCP servers present, all with descriptions \(other skills by name only: 0\)|ok {4}Claude Code: all 1 skills and 1 MCP servers present, all with descriptions\n/)

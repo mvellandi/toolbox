@@ -37,7 +37,7 @@ Verification methods: **live** = a test session in T3 or a headless run; **probe
 | X6 | The `workspace-write` sandbox does not allow writes to `.agents/` (other project paths are writable). `tbx report` then logs to `.toolbox-reports.jsonl`. | live | `tbx verify` (B) |
 | X7 | Codex shows MCP server names with underscores (`demo_tools_info`). | live | `tbx verify` (A) |
 | X9 | Codex ignores `disable-model-invocation` and lists such skills like any other. Codex's own switch is `policy: allow_implicit_invocation: false` in `<skill>/agents/openai.yaml` (not verified here). | live (`codex exec`, 2026-11-25) | none |
-| X8 | `codex exec` (headless) drops an MCP server that takes about 1 s per request to answer; Claude Code `-p` and Kimi 2.8.0 keep it. Remote servers such as Context7 still load. Not checked in T3's long-running Codex sessions. | `tbx verify` (slow server) | `tbx verify` (`slowMcp`) |
+| X8 | `codex exec` (headless) drops an MCP server that takes about 1 s per request to answer, usually: one run of three on 2026-11-27 kept it (Codex 0.172.0), so it is timing-dependent. Claude Code `-p` and Kimi 2.8.0 and 2.8.1 keep it. Remote servers such as Context7 still load. Not checked in T3's long-running Codex sessions. | `tbx verify` (slow server) | `tbx verify` (`slowMcp`) |
 
 ## Kimi Code (verified 2.8.0, T3 bundle; source read at 2.5.2 and 2.7.3)
 

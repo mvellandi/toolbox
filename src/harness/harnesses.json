@@ -11,7 +11,7 @@
         ]
       },
       "verified": "2.1.332",
-      "verifiedOn": "2026-11-25",
+      "verifiedOn": "2026-11-27",
       "verifyModel": "haiku",
       "slowMcp": "loads"
     },
@@ -25,7 +25,7 @@
         ]
       },
       "verified": "0.172.0",
-      "verifiedOn": "2026-11-25",
+      "verifiedOn": "2026-11-27",
       "slowMcp": "dropped"
     },
     {
@@ -34,8 +34,8 @@
       "detect": {
         "newestDirIn": "~/.t3/tools/kimi-code"
       },
-      "verified": "2.8.0",
-      "verifiedOn": "2026-11-25",
+      "verified": "2.8.1",
+      "verifiedOn": "2026-11-27",
       "verifyModel": "kimi-code/k3",
       "slowMcp": "loads"
     },

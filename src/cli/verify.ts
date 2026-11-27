@@ -18,6 +18,7 @@ import { applyOps } from "../installation/journal.ts"
 import { toolboxList } from "../installation/legacy.ts"
 import { kimiTrustFile, PlanRefused } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
+import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
 import { Store } from "../store/store.ts"
 
 const VERIFY_GAPS: Record<string, Array<string>> = { claude: ["word-count"], codex: ["demo-tools-info"], kimi: ["demo-tools-info"] }
@@ -111,13 +112,14 @@ const untrustOps = (home: string, kimiHome: string, dirs: ReadonlyArray<string>)
   ...dirs.map((d): Op => ({ kind: "put", path: kimiTrustFile(kimiHome, d), content: { kind: "absent" }, label: "Kimi Code trust removed" }))
 ]
 
-const readReports = (dir: string) => {
-  try {
-    return fs.readFileSync(path.join(dir, ".agents/toolbox-reports.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { harness: string; missing: Array<string> })
-  } catch {
-    return []
-  }
-}
+const readReports = (dir: string) =>
+  [REPORTS, REPORTS_FALLBACK].flatMap((rel) => {
+    try {
+      return fs.readFileSync(path.join(dir, rel), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { harness: string; missing: Array<string> })
+    } catch {
+      return []
+    }
+  })
 
 export const verify = Command.make(
   "verify",
