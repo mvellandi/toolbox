@@ -38,6 +38,7 @@ export class Store extends Context.Service<Store, {
   readonly upstream: (plugin: string) => Effect.Effect<Upstream, StoreFileInvalid>
   readonly sources: Effect.Effect<Readonly<Record<string, Source>>, StoreFileInvalid>
   readonly servers: Effect.Effect<ReadonlyArray<ServerDefinition>, StoreFileInvalid>
+  readonly hasServer: (id: string) => Effect.Effect<boolean>
   /** CATALOG.md, None when the store has none. */
   readonly catalog: Effect.Effect<Option.Option<string>, StoreFileInvalid>
 }>()("toolbox/store/Store") {
@@ -133,10 +134,12 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path): St
     )
   )
 
+  const hasServer = (id: string) => /^[a-z0-9][a-z0-9.-]*$/.test(id) ? exists(path.join(serversDir, `${id}.json`)) : Effect.succeed(false)
+
   const catalogFile = path.join(root, "CATALOG.md")
   const catalog = exists(catalogFile).pipe(
     Effect.flatMap((ok) => ok ? readText(catalogFile).pipe(Effect.map(Option.some)) : Effect.succeed(Option.none<string>()))
   )
 
-  return Store.of({ root, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, adapt, upstream, sources, servers, catalog })
+  return Store.of({ root, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, adapt, upstream, sources, servers, hasServer, catalog })
 }

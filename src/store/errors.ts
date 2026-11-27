@@ -26,3 +26,9 @@ export class UnknownToolbox extends Schema.TaggedError<UnknownToolbox>()("Unknow
     return `unknown toolbox: ${this.name} (see \`tbx list\`)`
   }
 }
+
+export class CatalogMissing extends Schema.TaggedError<CatalogMissing>()("CatalogMissing", {}) {
+  override get [CliError.userMessage]() {
+    return "no CATALOG.md in the store"
+  }
+}

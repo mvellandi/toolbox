@@ -2,6 +2,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { Effect } from "effect"
 import { Command } from "effect/cli"
+import { catalog } from "./cli/catalog.ts"
 import { list } from "./cli/list.ts"
 import { skills } from "./cli/skills.ts"
 import { status } from "./cli/status.ts"
@@ -10,7 +11,7 @@ declare const TBX_VERSION: string
 
 const tbx = Command.make("tbx").pipe(
   Command.withDescription("Install curated toolboxes of agent skills and MCP servers into projects"),
-  Command.withSubcommands([list, skills, status])
+  Command.withSubcommands([catalog, list, skills, status])
 )
 
 tbx.pipe(
