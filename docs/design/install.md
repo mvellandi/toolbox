@@ -1,6 +1,6 @@
-# Installing into projects (design note, draft for review)
+# Installing into projects (design note)
 
-Status: **draft**, 2026-11-27. Phase 4 builds on it, so it is reviewed before any code.
+Status: **decided**, 2026-11-27. The owner accepted the three recommendations (see the end).
 
 ## The idea
 
@@ -97,8 +97,8 @@ Read-only commands (`status`, `skills`) still work, and say that a recovery is p
 - A synthetic marker string in a test plugin must not appear in any outbound channel: reviewer packets, vendor requests, error output beyond paths.
 - Behaviour parity: the legacy CLI's install tests, run against tbx (what gets installed where, and what is refused), with the old locks read and converted.
 
-## Questions for the owner
+## Decisions (owner, 2026-11-27)
 
-1. **The receipt in the project** (`.agents/toolbox.receipt.json`, git-ignored, one per worktree), and the journal and locks in machine state? The decision record put receipts in "machine state". A receipt in the project follows the project when it moves, and each worktree has its own install. Recommended: in the project.
-2. **When a run fails**, the writer undoes only what it wrote, and keeps any file someone changed in the meantime (reporting it). Recommended: yes. The alternative, restoring from backup regardless, could discard a harness's own edit.
-3. **`smol-toml`** for reading TOML, with edits kept textual? Recommended: yes. Writing TOML back from a parsed tree would drop comments in users' `~/.codex/config.toml`.
+1. **The receipt lives in the project** (`.agents/toolbox.receipt.json`, git-ignored, one per worktree); the journal and the run lock live in machine state.
+2. **A failed run undoes only what it wrote**, and keeps (and reports) any file changed in the meantime.
+3. **`smol-toml` reads TOML**; edits to TOML files stay textual, so comments and layout survive.
