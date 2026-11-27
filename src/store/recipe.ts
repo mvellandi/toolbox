@@ -87,6 +87,8 @@ export const placements = (all: ReadonlyArray<{ readonly plugin: string; readonl
   const bySource = new Map<string, Map<string, Placement>>()
   for (const { plugin, recipe } of all) {
     for (const p of recipe.parts) {
+      // Only skills are placed; a plugin's other folders (scripts/, references/) are not linked to.
+      if (!p.to.startsWith("skills/")) continue
       const idx = bySource.get(p.source) ?? new Map<string, Placement>()
       idx.set(lastSegment(p.path), { plugin, local: lastSegment(p.to) })
       bySource.set(p.source, idx)

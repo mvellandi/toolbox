@@ -13,7 +13,7 @@ npm install -g @mvellandi/toolbox            # the command is tbx
 tbx collection init --dir ~/toolbox-collection
 export TOOLBOX_COLLECTION=~/toolbox-collection
 tbx source add <id> --url <git-url>           # or --api <adapter> for a paid source
-tbx import <source> <path>... --into <plugin> # take skill folders into a plugin's recipe
+tbx import <source> <path>... --into <plugin> # take skill folders, or a whole plugin folder, into a plugin's recipe
 tbx create <toolbox> --plugins <a,b>          # a toolbox: a named set of plugins
 tbx update && tbx upgrade                     # fetch, then apply upstream changes you reviewed
 

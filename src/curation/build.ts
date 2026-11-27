@@ -6,7 +6,7 @@ import { CliError } from "effect/cli"
 import { loadAdapter } from "../acquisition/adapter.ts"
 import { buildsDir, cacheDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
-import { digest, legacyDigest, readFolder, writeFolder } from "../acquisition/folder.ts"
+import { digest, legacyDigest, readFolder, under, writeFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
@@ -185,15 +185,15 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     let complete = true
     for (const part of recipe.parts) {
       const r = yield* buildPart(plugin, recipe, part)
-      const clash = r.folder?.find((e) => entries.some((x) => x.path === `${part.to}/${e.path}`))
+      const clash = r.folder?.find((e) => entries.some((x) => x.path === under(part.to, e.path)))
       if (clash) {
-        reports.push({ to: part.to, source: part.source, state: "blocked", reason: `${part.to}/${clash.path} is already taken by another part` })
+        reports.push({ to: part.to, source: part.source, state: "blocked", reason: `${under(part.to, clash.path)} is already taken by another part` })
         complete = false
         continue
       }
       reports.push(r.report)
       if (!r.folder) complete = false
-      else for (const e of r.folder) entries.push({ ...e, path: `${part.to}/${e.path}` })
+      else for (const e of r.folder) entries.push({ ...e, path: under(part.to, e.path) })
     }
     const key = buildKey(manifest, recipe, index)
     if (!complete) builds.push({ plugin, key, parts: reports })

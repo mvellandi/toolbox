@@ -81,7 +81,7 @@ Replaces today's `upstream.json` and `adapt.json`, which always travel together:
 
 - `to` replaces `local`. It is any path in the plugin, not only `skills/<name>`, so a whole folder such as `scripts/` can be taken too (needed for plugins like `mp`, whose skills use shared scripts at the plugin root). A different last segment is the rename (today recorded only as `local`).
 - `revision`: the git commit, or for a vendor source the snapshot it was taken from (a local identifier; see "Paid sources").
-- `input`: what was taken, as a digest: the git tree id of the folder at `revision` (`git:`). A tree id depends only on the files, their names and modes, so every clone agrees on it, and so does every machine that stores the same vendor content in its snapshot repository. This is new; today only the output is recorded.
+- `input`: what was taken, as a digest: the git tree id of the folder at `revision` (`git:`), or the blob id for a single file such as `LICENSE`. A tree id depends only on the files, their names and modes, so every clone agrees on it, and so does every machine that stores the same vendor content in its snapshot repository. This is new; today only the output is recorded.
 - `output`: the digest of the built folder. `t0:` is today's `hash` (the first 16 hex digits of the legacy tree hash), carried over unchanged so that migration can check its own work. New builds write `t1:`: SHA-256 over each file's mode (file, executable, link), path, length and contents, in path order.
 - `descriptions` and `summaries`: today's `descriptions` and `shorts`.
 - `names`: kept from today's `adapt.json`. It maps a skill mentioned in backticks or bold to the one that replaces it (for example a vendor's `prototype` to the imported `quick-prototype`), across the whole plugin. Renames of imported parts are not listed here: `build` derives them from `to`.
@@ -135,3 +135,7 @@ The old store is not changed. It is archived after phase 5 (`mvellandi/toolboxes
 3. **Authored plugins such as `mp`** are imported from the owner's skills repository (`mvellandi/skills`) like any source, taking whole folders where needed (`scripts/`, `references/`). Editing `mp` means: change it there, commit, then `tbx upgrade` in the collection. A local-folder source tracked at its working tree can come later if the commit step feels slow.
 4. **The collection is a new repository**, `mvellandi/toolbox-collection`, cloned to `~/toolbox-collection`. `~/toolboxes` stays as the archive.
 5. **The collection is private until the release.** It holds no skill content and nothing secret, but private is the safe default; making it public is a later choice.
+
+## Addendum (2026-11-27): importing a whole plugin
+
+`tbx import <source> <plugin-folder> --into <name>` takes an Agent Plugin (a folder with `plugin.json`) whole, as one part per skill (`skills/<name>`) and one part per other entry at its root (`scripts/`, `references/`, `LICENSE`, `mcp.json`...), each placed at the same path. A part can be a single file. The new plugin's `plugin.json` is upstream's, with the collection's name; its version then moves as described above. A skill or folder added upstream later is not picked up by `upgrade`; import it into the plugin by its path. Only `skills/` parts take part in link rewriting between plugins.

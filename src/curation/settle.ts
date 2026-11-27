@@ -4,8 +4,8 @@
 import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { CliError } from "effect/cli"
 import { buildsDir } from "../acquisition/cache.ts"
-import type { Entry, Folder } from "../acquisition/folder.ts"
-import { digest, writeFolder } from "../acquisition/folder.ts"
+import type { Folder } from "../acquisition/folder.ts"
+import { digest, partEntries, writeFolder } from "../acquisition/folder.ts"
 import type { PluginRecipe, Recipe } from "../store/recipe.ts"
 import { buildKey, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
@@ -81,9 +81,7 @@ export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecip
       const part = r.recipe.parts[i]!
       if (rep.output === part.output) return part.output
       // A changed part gets the current digest kind.
-      const prefix = `${part.to}/`
-      const entries: Array<Entry> = b.folder!.filter((e) => e.path.startsWith(prefix)).map((e) => ({ ...e, path: e.path.slice(prefix.length) }))
-      return digest(entries)
+      return digest(partEntries(b.folder!, part.to))
     })
     // A new part (no recorded output) is not a change: whether it bumps the version is the command's call.
     const partsChanged = r.recipe.parts.filter((p, i) => p.output !== undefined && outputs[i] !== p.output).map((p) => p.to)

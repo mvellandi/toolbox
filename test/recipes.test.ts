@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { files, storeBase, upstreamRepo, write } from "./fixtures.ts"
+import { files, git, PLUGIN_SCHEMA, storeBase, upstreamRepo, write } from "./fixtures.ts"
 import { legacy, legacySkip, tbx, tmpDir } from "./helpers.ts"
 
 function setup() {
@@ -87,6 +87,37 @@ test("import, adapt, move, drop and toolbox edits on a collection", () => {
 
   // A legacy store is never written.
   assert.match(tbx(["import", "up", "skills/tdd", "--into", "x", "--store", store], env).stderr, /is a legacy store; tbx changes collections only/)
+})
+
+test("import of a whole plugin: each skill and every other entry is a part; built as upstream has it", () => {
+  const { up, coll, root, run, ok, json } = setup()
+  write(up, {
+    "plugins/pl/plugin.json": { $schema: PLUGIN_SCHEMA, name: "pl", version: "1.2.0", description: "A plugin.", license: "MIT", private: true },
+    "plugins/pl/LICENSE": "MIT License\n",
+    "plugins/pl/scripts/run.mjs": "console.log(1)\n",
+    "plugins/pl/references/flow.md": "Shared. See ../skills/a/SKILL.md\n",
+    "plugins/pl/skills/a/SKILL.md": "---\nname: a\ndescription: A.\n---\n\nRead [flow](../../references/flow.md) and [b](../b/SKILL.md).\n",
+    "plugins/pl/skills/b/SKILL.md": "---\nname: b\ndescription: B.\n---\n\nRun `node <plugin-root>/scripts/run.mjs`.\n"
+  })
+  fs.chmodSync(path.join(up, "plugins/pl/scripts/run.mjs"), 0o755)
+  git(up, ["add", "-A"])
+  git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "plugin"])
+
+  assert.match(run(["import", "up", "plugins/pl", "skills/tdd", "--into", "mine"]).stderr, /plugins\/pl is a plugin: import it on its own/)
+  assert.match(ok(["import", "up", "plugins/pl", "--into", "mine"]), /^Created plugin mine 1\.2\.0: imported a, b from up at [0-9a-f]{7}\.\n/)
+  assert.deepEqual(json("plugins/mine/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "mine", version: "1.2.0", description: "A plugin.", license: "MIT" })
+  assert.deepEqual(json("plugins/mine/recipe.json").parts.map((p: { path: string; to: string }) => [p.path, p.to]), [
+    ["plugins/pl/LICENSE", "LICENSE"], ["plugins/pl/references", "references"], ["plugins/pl/scripts", "scripts"],
+    ["plugins/pl/skills/a", "skills/a"], ["plugins/pl/skills/b", "skills/b"]
+  ])
+  const built = path.join(root, "built-pl")
+  ok(["build", "--offline", "--out", built])
+  const got = files(path.join(built, "mine"))
+  assert.deepEqual(Object.keys(got).sort(), ["LICENSE", "plugin.json", "references/flow.md", "scripts/run.mjs", "skills/a/SKILL.md", "skills/b/SKILL.md"])
+  assert.equal(got["skills/a/SKILL.md"], fs.readFileSync(path.join(up, "plugins/pl/skills/a/SKILL.md"), "utf8"))
+  assert.ok(fs.statSync(path.join(built, "mine/scripts/run.mjs")).mode & 0o100, "modes are kept")
+  assert.equal(ok(["adapt", "mine"]), "mine: nothing to adjust.\n")
+  assert.ok(fs.existsSync(path.join(coll, "plugins/mine/recipe.json")))
 })
 
 test("recipe commands give the same plugin contents as the legacy CLI", { skip: legacySkip }, () => {

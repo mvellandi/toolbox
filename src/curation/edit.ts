@@ -7,7 +7,7 @@ import { loadAdapter } from "../acquisition/adapter.ts"
 import { cacheDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
+import { clone, fetchBranches, objectId, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { lastSegment, placements } from "../store/recipe.ts"
@@ -123,33 +123,76 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
   const { repo, head, api } = yield* sourceHead(a.source, a.fetch)
   const date = yield* today
 
-  const taken = new Set(existing?.recipe.parts.map((p) => lastSegment(p.to)) ?? [])
+  const skillParts = (r: PluginRecipe) => r.recipe.parts.filter((p) => p.to.startsWith("skills/"))
+  const taken = new Set(existing ? skillParts(existing).map((p) => lastSegment(p.to)) : [])
   const elsewhere = new Map<string, string>()
-  for (const r of all) if (r.plugin !== a.into) for (const p of r.recipe.parts) elsewhere.set(lastSegment(p.to), r.plugin)
+  for (const r of all) if (r.plugin !== a.into) for (const p of skillParts(r)) elsewhere.set(lastSegment(p.to), r.plugin)
   const added: Array<RecipePart> = []
   const folders: Array<{ local: string; folder: Folder }> = []
   const warnings: Array<string> = []
+  let upstreamManifest: Record<string, unknown> | undefined
+  const addSkill = (up: string, local: string, tree: string, folder: Folder, problems: Array<string>) => {
+    if (!NAME_RE.test(local)) problems.push(`invalid skill name ${local}${a.paths.length === 1 ? "; use --as" : ""}`)
+    if (taken.has(local)) problems.push(`${a.into} already has a skill ${local} (use \`tbx upgrade ${a.into}\`)`)
+    if (existing?.recipe.parts.some((x) => x.source === a.source && x.path === up)) problems.push(`already imported into ${a.into}`)
+    if (elsewhere.has(local)) warnings.push(`plugin ${elsewhere.get(local)} also has a skill ${local}; consider --as`)
+    taken.add(local)
+    added.push({ source: a.source, path: up, to: `skills/${local}`, revision: head, input: `git:${tree}`, importedAt: date })
+    folders.push({ local, folder })
+  }
   for (const p of a.paths) {
     const up = upstreamPath(p)
     if (!up) return yield* refuse(`invalid upstream path: ${p}`)
     const read = yield* readFolder(repo, head, up, { fetch: a.fetch && !api }).pipe(Effect.catchTag("FolderUnreadable", (e) => Effect.fail(refuse(`${up}: ${e.reason}`))))
-    const local = Option.getOrElse(a.as, () => lastSegment(up))
     const problems: Array<string> = []
-    if (!read.folder.some((e) => e.path === "SKILL.md")) problems.push("not a skill folder (no SKILL.md)")
-    if (!NAME_RE.test(local)) problems.push(`invalid skill name ${local}; use --as`)
-    if (taken.has(local)) problems.push(`${a.into} already has a skill ${local} (use \`tbx upgrade ${a.into}\`)`)
-    if (existing?.recipe.parts.some((x) => x.source === a.source && x.path === up)) problems.push(`already imported into ${a.into}`)
-    problems.push(...outsideLinks(read.folder).map((l) => `link outside the skill folder: ${l}`))
+    problems.push(...outsideLinks(read.folder).map((l) => `link outside the folder: ${l}`))
+    const manifestEntry = read.folder.find((e) => e.path === "plugin.json")
+    if (manifestEntry) {
+      // An Agent Plugin, imported whole: each skill is a part, and so is every other entry at its root.
+      if (a.paths.length > 1 || existing || Option.isSome(a.as)) return yield* refuse(`${up} is a plugin: import it on its own, into a new plugin, without --as`)
+      try {
+        upstreamManifest = JSON.parse(new TextDecoder().decode(manifestEntry.data)) as Record<string, unknown>
+      } catch {
+        return yield* refuse(`${up}/plugin.json is not valid JSON`)
+      }
+      const tops = [...new Set(read.folder.map((e) => e.path.split("/")[0]!))].filter((t) => t !== "plugin.json").sort()
+      for (const top of tops) {
+        if (top !== "skills") {
+          const id = yield* objectId(repo, head, `${up}/${top}`)
+          added.push({ source: a.source, path: `${up}/${top}`, to: top, revision: head, input: `git:${Option.getOrThrow(id)}`, importedAt: date })
+          continue
+        }
+        const names = [...new Set(read.folder.filter((e) => e.path.startsWith("skills/")).map((e) => e.path.split("/")[1]!))].sort()
+        for (const n of names) {
+          const folder = read.folder.filter((e) => e.path.startsWith(`skills/${n}/`)).map((e) => ({ ...e, path: e.path.slice(`skills/${n}/`.length) }))
+          if (!folder.some((e) => e.path === "SKILL.md")) {
+            problems.push(`skills/${n}: not a skill folder (no SKILL.md)`)
+            continue
+          }
+          addSkill(`${up}/skills/${n}`, n, Option.getOrThrow(yield* objectId(repo, head, `${up}/skills/${n}`)), folder, problems)
+        }
+      }
+      if (!folders.length) problems.push("the plugin has no skills")
+    } else {
+      if (!read.folder.some((e) => e.path === "SKILL.md")) problems.push("not a skill folder (no SKILL.md) or a plugin folder (no plugin.json)")
+      else addSkill(up, Option.getOrElse(a.as, () => lastSegment(up)), read.tree, read.folder, problems)
+    }
     if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
-    if (elsewhere.has(local)) warnings.push(`plugin ${elsewhere.get(local)} also has a skill ${local}; consider --as`)
-    taken.add(local)
-    added.push({ source: a.source, path: up, to: `skills/${local}`, revision: head, input: `git:${read.tree}`, importedAt: date })
-    folders.push({ local, folder: read.folder })
   }
 
   const created = !existing
+  // A new plugin's manifest: an imported plugin's own (named as in the collection), or a new one.
+  const keep = ["description", "author", "homepage", "repository", "license", "keywords"] as const
   const manifest = existing?.manifest ??
-    enc.encode(json({ $schema: PLUGIN_SCHEMA, name: a.into, version: "0.1.0", description: Option.getOrElse(a.description, () => `Skills imported from ${a.source}.`) }))
+    enc.encode(json(upstreamManifest
+      ? {
+        $schema: PLUGIN_SCHEMA,
+        name: a.into,
+        version: typeof upstreamManifest.version === "string" ? upstreamManifest.version : "0.1.0",
+        ...Object.fromEntries(keep.filter((k) => upstreamManifest![k] !== undefined).map((k) => [k, upstreamManifest![k]])),
+        ...(Option.isSome(a.description) && { description: a.description.value })
+      }
+      : { $schema: PLUGIN_SCHEMA, name: a.into, version: "0.1.0", description: Option.getOrElse(a.description, () => `Skills imported from ${a.source}.`) }))
   const recipe: Recipe = existing ? { ...existing.recipe, parts: [...existing.recipe.parts, ...added] } : { parts: added }
   const next = replaceRecipe(all, { plugin: a.into, recipe, manifest })
   const settled = yield* settle(next, {

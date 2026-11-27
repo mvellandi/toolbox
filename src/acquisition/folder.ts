@@ -44,7 +44,7 @@ const parseBatch = (out: Uint8Array) => {
 }
 
 /**
- * The folder `path` at `commit`, and its git tree id (the input digest: the same in every clone).
+ * The folder (or file) `path` at `commit`, and its git object id (the input digest: the same in every clone).
  * With `fetch`, blobs a blobless clone lacks are downloaded from its origin first.
  */
 export const readFolder = Effect.fnUntraced(function*(repo: string, commit: string, path: string, options: { readonly fetch: boolean }) {
@@ -52,11 +52,12 @@ export const readFolder = Effect.fnUntraced(function*(repo: string, commit: stri
   const fail = (reason: string) => new FolderUnreadable({ path, reason })
   const tree = yield* git.run(repo, ["rev-parse", "--verify", "--quiet", `${commit}:${path}`])
   const type = tree.exitCode === 0 ? (yield* git.run(repo, ["cat-file", "-t", tree.stdout.trim()])).stdout.trim() : ""
-  if (type !== "tree") return yield* fail(`no folder ${path} at ${commit.slice(0, 7)}`)
+  if (type !== "tree" && type !== "blob") return yield* fail(`no folder or file ${path} at ${commit.slice(0, 7)}`)
 
+  // A file is a one-entry folder whose entry has the empty path (see `under`).
   const listing = yield* git.exec(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, "--", path])
   if (listing.exitCode !== 0) return yield* fail(listing.stderr.trim())
-  const prefix = `${path}/`
+  const prefix = type === "blob" ? path : `${path}/`
   const items: Array<{ path: string; mode: Mode; id: string }> = []
   for (const line of text.decode(listing.stdout).split("\0").filter(Boolean)) {
     const tab = line.indexOf("\t")
@@ -64,7 +65,7 @@ export const readFolder = Effect.fnUntraced(function*(repo: string, commit: stri
     const file = line.slice(tab + 1)
     const m = MODES[mode!]
     if (!m) return yield* fail(`${file}: unsupported entry (mode ${mode}, for example a submodule)`)
-    if (!file.startsWith(prefix)) continue
+    if (type === "blob" ? file !== path : !file.startsWith(prefix)) continue
     items.push({ path: file.slice(prefix.length), mode: m, id: id! })
   }
 
@@ -83,6 +84,13 @@ export const readFolder = Effect.fnUntraced(function*(repo: string, commit: stri
   const folder = items.map((i) => ({ path: i.path, mode: i.mode, data: objects.get(i.id)! })).sort(byPath)
   return { tree: tree.stdout.trim(), folder: folder as Folder }
 })
+
+/** Where an entry of a part lands: below the part's `to`, or at `to` itself for a file part. */
+export const under = (to: string, entry: string) => (entry ? `${to}/${entry}` : to)
+
+/** A part's own entries, back out of a built plugin. */
+export const partEntries = (folder: Folder, to: string): Folder =>
+  folder.flatMap((e) => (e.path === to ? [{ ...e, path: "" }] : e.path.startsWith(`${to}/`) ? [{ ...e, path: e.path.slice(to.length + 1) }] : []))
 
 /** The legacy content hash (`t0`): SHA-256 over paths and contents (a link's target), first 16 hex digits. */
 export const legacyDigest = (folder: Folder) => {
