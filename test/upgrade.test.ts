@@ -14,7 +14,7 @@ function setup() {
   fs.mkdirSync(bin)
   // A fake npm: every package's newest version is 1.1.0, published on 2026-11-20.
   fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho '{"dist-tags":{"latest":"1.1.0"},"time":{"1.1.0":"2026-11-20T00:00:00.000Z"}}'\n`, { mode: 0o755 })
-  const env = { HOME: home, XDG_CACHE_HOME: path.join(home, "xdg"), XDG_CONFIG_HOME: path.join(home, "config"), PATH: `${bin}${path.delimiter}${process.env.PATH}` }
+  const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", HOME: home, XDG_CACHE_HOME: path.join(home, "xdg"), XDG_CONFIG_HOME: path.join(home, "config"), PATH: `${bin}${path.delimiter}${process.env.PATH}` }
   assert.equal(tbx(["collection", "init", "--dir", coll]).status, 0)
   write(coll, {
     "sources.json": { sources: { up: { url: `file://${up}`, license: "MIT" } } },

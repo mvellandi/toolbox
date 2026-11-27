@@ -277,8 +277,8 @@ export const upgrade = Command.make(
       if (changed.length) {
         const lines = report.filter((l) => !l.startsWith("  ") && !l.includes(" is now "))
         yield* git.run(s.root, ["add", "-A", "--", ...changed])
-        const r = yield* git.run(s.root, ["commit", "-q", "-m", `tbx upgrade: ${lines.length} change(s)`, "-m", lines.join("\n"), "--", ...changed])
-        if (r.exitCode !== 0) yield* Console.log("warning: the commit failed; the changes are in the working tree.")
+        const r = yield* git.exec(s.root, ["commit", "-q", "-m", `tbx upgrade: ${lines.length} change(s)`, "-m", lines.join("\n"), "--", ...changed])
+        if (r.exitCode !== 0) yield* Console.log(`warning: the commit failed (${r.stderr.trim().split("\n").at(-1) ?? `git exited with ${r.exitCode}`}); the changes are in the working tree.`)
         else {
           const sha = (yield* git.run(s.root, ["rev-parse", "--short", "HEAD"])).stdout.trim()
           yield* Console.log(`\nCommitted ${sha} (undo: \`git -C ${s.root} revert HEAD\`). Push when you are ready; tbx never pushes.`)
