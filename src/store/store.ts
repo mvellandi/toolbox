@@ -46,6 +46,10 @@ export class Store extends Context.Service<Store, {
   readonly pluginNames: Effect.Effect<ReadonlyArray<string>, StoreFileInvalid>
   /** None when the plugin does not exist. A collection plugin's contents come from its build. */
   readonly plugin: (name: string) => Effect.Effect<Option.Option<StorePlugin>, StoreFileInvalid | PluginNotBuilt>
+  /** The folder that holds a plugin's contents (a build in the cache, or the plugin folder); None when there is no such plugin. */
+  readonly contentsDir: (name: string) => Effect.Effect<Option.Option<string>, StoreFileInvalid | PluginNotBuilt>
+  /** The collection's id (from toolbox-collection.json); None for a legacy store. */
+  readonly id: Option.Option<string>
   /** Every plugin made from a recipe (a legacy store's upstream.json and adapt.json count as one). */
   readonly recipes: Effect.Effect<ReadonlyArray<PluginRecipe>, StoreFileInvalid>
   readonly adapt: (plugin: string) => Effect.Effect<Adapt, StoreFileInvalid>
@@ -80,15 +84,15 @@ export class Store extends Context.Service<Store, {
             Effect.mapError((e) => new StoreFileInvalid({ file: COLLECTION_FILE, reason: e.message }))
           )
           if (meta.format !== COLLECTION_FORMAT) return yield* new FormatUnsupported({ root, format: meta.format })
-          return makeStore(root, "collection", fs, path, yield* buildsDir)
+          return makeStore(root, "collection", fs, path, yield* buildsDir, Option.some(meta.id))
         }
-        if (root && (yield* exists(path.join(root, "definitions")))) return makeStore(root, "legacy", fs, path, yield* buildsDir)
+        if (root && (yield* exists(path.join(root, "definitions")))) return makeStore(root, "legacy", fs, path, yield* buildsDir, Option.none())
         return yield* new StoreNotFound({ tried: root || "no location given" })
       })
     )
 }
 
-function makeStore(root: string, layout: Layout, fs: FileSystem.FileSystem, path: Path.Path, builds: string): Store["Service"] {
+function makeStore(root: string, layout: Layout, fs: FileSystem.FileSystem, path: Path.Path, builds: string, id: Option.Option<string>): Store["Service"] {
   const rel = (file: string) => path.relative(root, file)
   const invalid = (file: string) => (e: { readonly message: string }) => new StoreFileInvalid({ file: rel(file), reason: e.message })
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
@@ -173,14 +177,19 @@ function makeStore(root: string, layout: Layout, fs: FileSystem.FileSystem, path
   })
 
   let index: ReturnType<typeof placements> | undefined
-  const plugin = Effect.fnUntraced(function*(name: string) {
-    if (!(yield* isDir(pluginDir(name)))) return Option.none<StorePlugin>()
+  /** The folder with the plugin's contents: its build for a recipe, else the plugin folder itself. */
+  const contentsDir = Effect.fnUntraced(function*(name: string) {
+    if (!(yield* isDir(pluginDir(name)))) return Option.none<string>()
     const r = layout === "collection" ? yield* recipe(name) : Option.none<Recipe>()
-    if (Option.isNone(r)) return Option.some(yield* readPlugin(name, pluginDir(name)))
+    if (Option.isNone(r)) return Option.some(pluginDir(name))
     index ??= placements(yield* recipes)
     const dir = path.join(builds, name, buildKey(yield* manifest(name), r.value, index))
     if (!(yield* isDir(dir))) return yield* new PluginNotBuilt({ name })
-    return Option.some(yield* readPlugin(name, dir))
+    return Option.some(dir)
+  })
+  const plugin = Effect.fnUntraced(function*(name: string) {
+    const dir = yield* contentsDir(name)
+    return Option.isNone(dir) ? Option.none<StorePlugin>() : Option.some(yield* readPlugin(name, dir.value))
   })
 
   const sourcesFile = path.join(root, "sources.json")
@@ -202,7 +211,7 @@ function makeStore(root: string, layout: Layout, fs: FileSystem.FileSystem, path
     Effect.flatMap((ok) => ok ? readText(catalogFile).pipe(Effect.map(Option.some)) : Effect.succeed(Option.none<string>()))
   )
 
-  return Store.of({ root, layout, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, recipes, adapt, upstream, sources, servers, hasServer, catalog })
+  return Store.of({ root, layout, id, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, contentsDir, recipes, adapt, upstream, sources, servers, hasServer, catalog })
 }
 
 /** The collection's folder, for its own adapters; None for a legacy store. */

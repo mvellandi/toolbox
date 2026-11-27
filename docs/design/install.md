@@ -76,7 +76,7 @@ The journal is `$XDG_STATE_HOME/toolbox/journals/<project id>/`: a `journal.json
 - `after`: the digest it will write;
 - the state: planned, then applied.
 
-Each write goes to a temporary sibling and is renamed into place. Plugin trees are staged under `.agents/.tbx-staging/` and swapped in by renaming folders; the old tree moves into the staging folder until the run ends.
+Each write goes to a temporary sibling and is renamed into place. Plugin trees are staged under `.tbx-staging/` at the project root (git-ignored) and swapped in by renaming folders; the old tree moves into the staging folder until the run ends.
 
 **Harness files edited during a run.** Right before writing a shared file (such as `.mcp.json` or `~/.claude.json`), the writer reads it again and applies the operation to what is there now (set or remove these keys, replace this block), never the content from the plan. So an edit a harness made in the meantime is kept.
 

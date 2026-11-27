@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { Command } from "effect/cli"
 import { build } from "./cli/build.ts"
 import { catalog } from "./cli/catalog.ts"
+import { clear, mcp, recoverCommand, sync, trust, use, worktreeCreated } from "./cli/install.ts"
 import { collection } from "./cli/collection.ts"
 import { list } from "./cli/list.ts"
 import { outdated } from "./cli/outdated.ts"
@@ -22,19 +23,26 @@ const tbx = Command.make("tbx").pipe(
     addPluginCommand,
     build,
     catalog,
+    clear,
     collection,
     createCommand,
     dropCommand,
     importCommand,
     list,
+    mcp,
     moveCommand,
     outdated,
+    recoverCommand,
     removePluginCommand,
     skills,
     source,
     status,
+    sync,
+    trust,
     update,
-    upgrade
+    upgrade,
+    use,
+    worktreeCreated
   ])
 )
 

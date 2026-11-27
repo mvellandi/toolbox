@@ -1,6 +1,8 @@
 import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ProjectFileInvalid, ProjectMissing } from "./errors.ts"
 import { LegacyLock, LegacyMcpLock, LegacyPin } from "./legacy.ts"
+import { Receipt } from "./receipt.ts"
+import { RECEIPT } from "./texts.ts"
 
 export const PIN = ".agents/toolbox.json"
 export const LOCK = ".agents/toolbox.lock.json"
@@ -12,6 +14,7 @@ export interface ProjectFiles {
   readonly pin: Option.Option<LegacyPin>
   readonly lock: Option.Option<LegacyLock>
   readonly mcpLock: Option.Option<LegacyMcpLock>
+  readonly receipt: Option.Option<Receipt>
 }
 
 // A missing file is absent; an unreadable or malformed one is an error, never "absent".
@@ -31,6 +34,7 @@ const readOptional = <S extends Schema.Top & { readonly DecodingServices: never 
 const readPin = readOptional(LegacyPin)
 const readLock = readOptional(LegacyLock)
 const readMcpLock = readOptional(LegacyMcpLock)
+const readReceipt = readOptional(Receipt)
 
 export const readProjectFiles = Effect.fn("readProjectFiles")(function*(projectArg: string) {
   const fs = yield* FileSystem.FileSystem
@@ -38,6 +42,6 @@ export const readProjectFiles = Effect.fn("readProjectFiles")(function*(projectA
   const project = path.resolve(projectArg)
   const found = yield* fs.exists(project).pipe(Effect.orElseSucceed(() => false))
   if (!found) return yield* new ProjectMissing({ project })
-  const [pin, lock, mcpLock] = yield* Effect.all([readPin(project, PIN), readLock(project, LOCK), readMcpLock(project, MCP_LOCK)])
-  return { project, pin, lock, mcpLock } satisfies ProjectFiles
+  const [pin, lock, mcpLock, receipt] = yield* Effect.all([readPin(project, PIN), readLock(project, LOCK), readMcpLock(project, MCP_LOCK), readReceipt(project, RECEIPT)])
+  return { project, pin, lock, mcpLock, receipt } satisfies ProjectFiles
 })

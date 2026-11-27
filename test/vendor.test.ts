@@ -55,7 +55,7 @@ after(() => servers.forEach((s) => s.kill()))
 const b64 = (s: string) => Buffer.from(s).toString("base64")
 const skillsBody = (alpha = "Alpha.") => ({
   skills: [
-    { name: "alpha", files: [{ path: "SKILL.md", content: b64(`---\nname: alpha\ndescription: ${alpha}\n---\n\nSee ../beta/SKILL.md\n`) }] },
+    { name: "alpha", files: [{ path: "SKILL.md", content: b64(`---\nname: alpha\ndescription: ${alpha}\n---\n\nSee ../beta/SKILL.md\nPAID-MARKER-7f3a9e\n`) }] },
     { name: "beta", files: [{ path: "SKILL.md", content: b64("---\nname: beta\ndescription: Beta.\n---\n") }, { path: "refs/x.md", content: b64("x\n") }] }
   ]
 })
@@ -174,13 +174,17 @@ test("paid source: add, token, approval, fetch, refusals; the token goes only to
 })
 
 test("paid source in recipes: import, then a build on a fresh cache is exact, or drifted when the vendor changed", async () => {
-  const { run, replies, env, snapshots } = await setup()
+  const { coll, run, replies, env, snapshots } = await setup()
   run(["source", "add", "mock", "--api", "mock"])
   run(["source", "token", "mock"], "tok-123\n")
   run(["source", "approve", "mock"])
   const imported = run(["import", "mock", "skills/alpha", "skills/beta", "--into", "paid"])
   assert.equal(imported.status, 0, imported.stderr)
   assert.match(imported.stdout, /Created plugin paid 0\.1\.0: imported alpha, beta from mock/)
+  // Paid content never enters the collection: it holds recipes only.
+  const leaks = (dir: string): Array<string> => fs.readdirSync(dir, { recursive: true }).map(String)
+    .filter((f) => fs.statSync(path.join(dir, f)).isFile() && fs.readFileSync(path.join(dir, f), "utf8").includes("PAID-MARKER-7f3a9e"))
+  assert.deepEqual(leaks(coll), [])
 
   // The snapshot is gone (a new machine): build fetches the vendor's current content, the same as recorded.
   fs.rmSync(snapshots, { recursive: true })
