@@ -19,3 +19,11 @@ export class ProjectMissing extends Schema.TaggedError<ProjectMissing>()("Projec
     return `project directory does not exist: ${this.project}`
   }
 }
+
+export class NoPin extends Schema.TaggedError<NoPin>()("NoPin", {
+  project: Schema.String
+}) {
+  override get [CliError.userMessage]() {
+    return `no toolbox pin in ${this.project}; \`tbx skills --toolbox <name>\` shows a toolbox from the store`
+  }
+}

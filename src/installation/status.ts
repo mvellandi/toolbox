@@ -4,8 +4,7 @@ import type { Generated } from "./legacy.ts"
 import { toolboxList } from "./legacy.ts"
 import type { ProjectFiles } from "./project-files.ts"
 
-/** MCP server names are namespaced as <plugin>-<server>. */
-export const serverId = (plugin: string, server: string) => `${plugin}-${server}`.replace(/[^A-Za-z0-9_-]/g, "-")
+import { serverId } from "../store/store.ts"
 
 const HARNESSES = ["claude", "codex", "kimi"] as const
 const activeHarnesses = (g: Generated, id: string) =>
@@ -54,7 +53,7 @@ export const statusLines = ({ lock, mcpLock }: ProjectFiles): Array<string> => {
     out.push("Project MCP servers:")
     for (const id of Object.keys(m.servers)) {
       const pending = m.pending[id]
-      out.push(`  ${id}\t${pending ? `pending: set ${pending.join(", ")}, then \`toolbox sync\`` : activeHarnesses(m.generated, id).join(", ")}`)
+      out.push(`  ${id}\t${pending ? `pending: set ${pending.join(", ")}, then \`tbx sync\`` : activeHarnesses(m.generated, id).join(", ")}`)
     }
     for (const s of m.generated.skipped ?? []) out.push(`  not written: ${s}`)
   }

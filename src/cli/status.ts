@@ -1,18 +1,15 @@
 import { Console, Effect } from "effect"
-import { Command, Flag } from "effect/cli"
+import { Command } from "effect/cli"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { statusData, statusLines } from "../installation/status.ts"
+import { json, project } from "./shared.ts"
 
-export const project = Flag.String("project").pipe(
-  Flag.withDescription("Project folder (default: the current folder)"),
-  Flag.withDefault(".")
-)
 
 export const status = Command.make(
   "status",
   {
     project,
-    json: Flag.Boolean("json").pipe(Flag.withDescription("Print the state as JSON"), Flag.withDefault(false))
+    json
   },
   Effect.fn("status")(function*({ project, json }) {
     const files = yield* readProjectFiles(project)

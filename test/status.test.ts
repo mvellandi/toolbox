@@ -13,7 +13,8 @@ const LEGACY = process.env.LEGACY_TOOLBOX
 
 const run = (bin: string, args: Array<string>) => {
   const r = spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" })
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+  // The command is now `tbx`; hints in messages name it.
+  return { status: r.status, stdout: r.stdout.replaceAll("`toolbox ", "`tbx "), stderr: r.stderr }
 }
 
 function project(files: Record<string, unknown>): string {
@@ -102,7 +103,7 @@ test("status: several toolboxes, plugin and project MCP servers, skipped and pen
     "    MCP server info (as demo-tools-info)",
     "  not written: codex demo-tools-info: exists at user level",
     "Project MCP servers:",
-    "  context7\tpending: set CONTEXT7_API_KEY, then `toolbox sync`",
+    "  context7\tpending: set CONTEXT7_API_KEY, then `tbx sync`",
     "  chrome\tclaude, codex",
     "  not written: kimi chrome: no http transport",
     ""
