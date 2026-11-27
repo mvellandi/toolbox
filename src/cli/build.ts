@@ -1,6 +1,7 @@
 import { Console, Effect, Option, Path, Schema } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import { writeFolder } from "../acquisition/folder.ts"
+import { render } from "../packages/problem.ts"
 import { Git } from "../acquisition/git.ts"
 import type { PluginBuild } from "../curation/build.ts"
 import { buildPlugins, cacheBuilds, stateCounts } from "../curation/build.ts"
@@ -28,6 +29,7 @@ export class UnknownPlugin extends Schema.TaggedError<UnknownPlugin>()("UnknownP
 export const printBuilds = Effect.fnUntraced(function*(builds: ReadonlyArray<PluginBuild>) {
   for (const b of builds) {
     yield* Console.log(`${b.plugin}: ${stateCounts(b)}`)
+    for (const x of b.problems ?? []) yield* Console.log(`  ${render(x)}`)
     for (const p of b.parts.filter((p) => p.state !== "exact")) {
       yield* Console.log(`  ${p.state.padEnd(9)}${p.to} (${p.source})${p.reason ? `: ${p.reason}` : ""}`)
     }

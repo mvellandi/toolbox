@@ -9,6 +9,7 @@ import { Git, listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
 import { catalogEntries } from "../curation/catalog.ts"
 import { collectionStore, EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
+import { discover } from "../packages/inspect.ts"
 import { applyWrites, json } from "../curation/settle.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { store } from "./shared.ts"
@@ -145,13 +146,33 @@ const fetchCommand = Command.make(
   Effect.fn("source fetch")(function*({ id }) {
     const s = yield* Store
     const { repo, head } = yield* sourceHead(id, true)
-    const skills = (yield* listFiles(repo, head)).filter((f) => /(^|\/)SKILL\.md$/.test(f)).map((f) => f.slice(0, f.lastIndexOf("/")))
+    const found = discover(yield* listFiles(repo, head))
     const imported = new Map<string, string>()
     for (const r of yield* s.recipes) for (const p of r.recipe.parts) if (p.source === id) imported.set(p.path, `${r.plugin}/${p.to}`)
-    yield* Console.log(`${id} at ${head.slice(0, 7)}: ${skills.length} skills`)
-    for (const k of skills) yield* Console.log(`  ${k}${imported.has(k) ? `\t(imported: ${imported.get(k)})` : ""}`)
+    const followed = new Map<string, string>()
+    for (const r of yield* s.recipes) if (r.recipe.follows?.source === id) followed.set(r.recipe.follows.path, r.plugin)
+    const line = (indent: string, k: string) => `${indent}${k}${imported.has(k) ? `\t(imported: ${imported.get(k)})` : ""}`
+    const plugins = found.plugins.filter((p) => p.skills.length)
+    const inPlugins = plugins.reduce((n, p) => n + p.skills.length, 0)
+    const extra = found.marketplaces.length ? `; ${found.marketplaces.length} marketplace file(s), not followed` : ""
+    if (!plugins.length) {
+      yield* Console.log(`${id} at ${head.slice(0, 7)}: ${found.skills.length} skills${extra}`)
+      for (const k of found.skills) yield* Console.log(line("  ", k))
+    } else {
+      yield* Console.log(`${id} at ${head.slice(0, 7)}: ${plugins.length} plugin(s) with ${inPlugins} skills, ${found.skills.length} skills on their own${extra}`)
+      for (const p of plugins) {
+        const f = followed.get(p.path)
+        yield* Console.log(`  plugin ${p.path || "(repository root)"}\t${p.manifests.join(", ")}\t${p.skills.length} skills${f ? `\t(imported whole: ${f})` : ""}`)
+        for (const k of p.skills) yield* Console.log(line("    ", k))
+      }
+      if (found.skills.length) yield* Console.log("  on their own:")
+      for (const k of found.skills) yield* Console.log(line("    ", k))
+    }
+    const empty = found.plugins.length - plugins.length
+    if (empty) yield* Console.log(`  (${empty} plugin folder(s) without skills, such as test fixtures, not listed)`)
+    if (plugins.length) yield* Console.log(`Import a skill by its path, or a plugin whole by its folder: \`tbx import ${id} <path> --into <plugin>\`.`)
   }, (effect, { store }) => provide(effect, store))
-).pipe(Command.withDescription("Fetch a source and list its skills"))
+).pipe(Command.withDescription("Fetch a source and list its plugins and skills"))
 
 export const source = Command.make("source").pipe(
   Command.withDescription("Sources: list, add, token, approve, fetch"),

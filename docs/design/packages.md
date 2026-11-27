@@ -1,6 +1,6 @@
 # Skills and plugins: one package model (design note)
 
-Status: **proposed**, 2026-11-27. Waits for the owner's review.
+Status: **decided**, 2026-11-27: the owner took every recommendation. Built; see "As built" at the end for what the real sources changed.
 
 ## The question
 
@@ -78,7 +78,7 @@ A recipe that came from a whole plugin records it:
 
 ```json
 {
-  "follows": { "source": "skills", "path": "plugins/mp" },
+  "follows": { "source": "skills", "path": "plugins/mp", "revision": "<commit whose manifest was last taken>" },
   "parts": [ ... ]
 }
 ```
@@ -95,7 +95,7 @@ Every source gets the same treatment, the owner's own included (owner, 2026-11-2
 
 A recipe without `follows` works as today: its parts move, and new upstream skills show only in the catalog row of `outdated`.
 
-`follows` is in the build key, though it changes no file in a build. Existing recipes have no `follows`, so nothing rebuilds. The `mp` recipe gets it once, by hand or by re-importing.
+`follows` is not in the build key: it changes no file in a build. The `mp` recipe got it once, by hand.
 
 ### 3. Taking a harness plugin
 
@@ -132,3 +132,13 @@ These are separate from the package model. Each one is small.
 4. Which of the six improvements to do. **Recommended:** 1 to 5 now, and 6 when a slow fetch needs it.
 
 Order of work after approval: the package model (with fast tests, item 5), then `follows`, then harness plugins, then items 1 to 4.
+
+## As built (2026-11-27)
+
+Checking `discover` against the sources in the cache changed three things:
+
+- **A `plugin.json` without the Agent Plugins `$schema` is a harness manifest.** Compound Engineering ships one at its root for other harnesses. A plugin is an Agent Plugin only when its `plugin.json` names `https://agent-plugins.org/` in `$schema`; a built collection plugin must always be one.
+- **A manifest can list its skills.** Matt Pocock's Claude Code manifest lists `./skills/engineering/<name>` folders in `skills`, and leaves some out. A harness plugin's skills are those its manifests list, or else every skill folder below `skills/`, at any depth. A skill nested deeper than `skills/<name>` is placed at `skills/<name>`. `import` warns that its links to root folders may need one `../` less.
+- **Test fixtures look like plugins.** `discover` lists plugin folders without skills only as a count.
+
+`follows` records the revision whose manifest was last taken, so that a changed description is reported once. `update` and `upgrade` download the files of followed folders at both revisions, so that `outdated` can compare them offline.

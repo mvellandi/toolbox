@@ -13,7 +13,9 @@ import type { Entry, Folder } from "../acquisition/folder.ts"
 import { toolboxContents } from "../curation/contents.ts"
 import type { Concrete, Declared, Owner } from "../harness/mcp.ts"
 import { claudeEntry, codexEntry, concreteServer, ENV_REF, kimiDisabled, kimiEntry, serverProblem, setTomlBlock, TOML_MARKERS } from "../harness/mcp.ts"
-import { frontmatter } from "../store/frontmatter.ts"
+import { NAME_RE } from "../packages/formats.ts"
+import { inspect } from "../packages/inspect.ts"
+import { errors as problemErrors, render } from "../packages/problem.ts"
 import { serverId, Store } from "../store/store.ts"
 import type { Op } from "./journal.ts"
 import { wouldChange } from "./journal.ts"
@@ -29,9 +31,6 @@ export class PlanRefused extends Schema.TaggedError<PlanRefused>()("PlanRefused"
 }
 const refuse = (reason: string) => new PlanRefused({ reason })
 
-const NAME_RE = /^(?!.*--)(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/
-const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-const MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 const AGENT_PROCESS_RE = /^(claude|codex|node|bun|opencode|gemini|kimi)/i
 const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 const enc = new TextEncoder()
@@ -77,8 +76,6 @@ const loadPlugin = (name: string, dir: string, warnings: Array<string>): LoadedP
   const errors: Array<string> = []
   const manifest = readJsonFile(path.join(dir, "plugin.json"), `plugin ${name}: plugin.json`)
   if (manifest instanceof PlanRefused) return manifest
-  if (manifest.$schema !== PLUGIN_SCHEMA) errors.push(`plugin.json $schema must be ${PLUGIN_SCHEMA}`)
-  if (typeof manifest.name !== "string" || !NAME_RE.test(manifest.name)) errors.push(`invalid plugin name: ${String(manifest.name)}`)
   const folder: Array<Entry> = []
   const walk = (d: string, prefix: string) => {
     for (const n of fs.readdirSync(d).sort()) {
@@ -99,26 +96,15 @@ const loadPlugin = (name: string, dir: string, warnings: Array<string>): LoadedP
     }
   }
   walk(dir, "")
-  const skills: Array<string> = []
-  const skillsDir = path.join(dir, "skills")
-  if (fs.existsSync(skillsDir)) {
-    for (const s of fs.readdirSync(skillsDir).sort()) {
-      const file = path.join(skillsDir, s, "SKILL.md")
-      if (!fs.existsSync(file)) continue
-      const fm = frontmatter(fs.readFileSync(file, "utf8"))
-      if (fm.name !== s) errors.push(`skill ${s}: frontmatter name must equal directory name`)
-      else if (!fm.description) errors.push(`skill ${s}: missing description`)
-      else skills.push(s)
-    }
-  }
+  // The same check as every build: an Agent Plugin whose skills have a matching name and a description.
+  const pkg = inspect(folder, { built: true })
+  for (const p of problemErrors(pkg.problems)) if (!p.message.startsWith("link outside")) errors.push(render(p).replace(/^error: /, ""))
+  const skills = pkg._tag === "AgentPlugin" ? pkg.skills.filter((k) => !problemErrors(k.problems).length).map((k) => k.name) : []
   const servers: Record<string, Declared> = {}
   if (fs.existsSync(path.join(dir, "mcp.json"))) {
     const mcp = readJsonFile(path.join(dir, "mcp.json"), `plugin ${name}: mcp.json`)
     if (mcp instanceof PlanRefused) return mcp
-    const extra = Object.keys(mcp).filter((k) => !["$schema", "mcpServers"].includes(k))
-    if (mcp.$schema !== MCP_SCHEMA) errors.push(`mcp.json $schema must be ${MCP_SCHEMA}`)
-    else if (extra.length || typeof mcp.mcpServers !== "object" || mcp.mcpServers === null) errors.push("mcp.json must contain only $schema and mcpServers")
-    else {
+    if (pkg._tag === "AgentPlugin" && typeof mcp.mcpServers === "object" && mcp.mcpServers !== null && !pkg.problems.some((p) => p.path === "mcp.json" && p.severity === "error")) {
       for (const [n, s] of Object.entries(mcp.mcpServers as Record<string, unknown>)) {
         const problem = serverProblem(s)
         if (problem) warnings.push(`${name}: MCP server ${n} skipped: ${problem}`)

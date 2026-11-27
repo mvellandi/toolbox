@@ -11,7 +11,10 @@ import { Clock, Effect, FileSystem, Option, Path } from "effect"
 import { loadAdapter } from "../acquisition/adapter.ts"
 import { cachedSource, readNpmCache } from "../acquisition/cache.ts"
 import type { NpmCache } from "../acquisition/cache.ts"
+import { readFolder } from "../acquisition/folder.ts"
 import { changedPaths, fileAt, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
+import { inspect, pluginDescription, pluginParts } from "../packages/inspect.ts"
+import type { PluginRecipe } from "../store/recipe.ts"
 import { treeHash } from "../acquisition/tree-hash.ts"
 import type { UpstreamPart } from "../store/schema.ts"
 import { frontmatter } from "../store/frontmatter.ts"
@@ -75,7 +78,38 @@ export interface AdapterRow {
   readonly latest: string | null
   readonly state: "unknown" | "current" | "newer"
 }
-export type Row = SkillRow | SourceRow | ServerRow | CatalogRow | AdapterRow
+/** A folder or skill added upstream to a plugin that a recipe follows (imported whole). */
+export interface AddedRow {
+  readonly kind: "added"
+  readonly plugin: string
+  readonly source: string
+  /** The upstream path, and where it would go in the plugin. */
+  readonly path: string
+  readonly to: string
+  readonly latest: string
+  readonly class: "review"
+}
+/** The followed plugin's own description changed upstream. */
+export interface ManifestRow {
+  readonly kind: "manifest"
+  readonly plugin: string
+  readonly source: string
+  readonly path: string
+  readonly revision: string
+  readonly latest: string
+  readonly from: string | null
+  readonly to: string | null
+  readonly class: "review"
+}
+/** A followed plugin that cannot be compared. */
+export interface FollowRow {
+  readonly kind: "follow"
+  readonly plugin: string
+  readonly source: string
+  readonly path: string
+  readonly state: "not-in-cache" | "gone" | "not-a-plugin"
+}
+export type Row = SkillRow | SourceRow | ServerRow | CatalogRow | AdapterRow | AddedRow | ManifestRow | FollowRow
 
 const upstreamState = Effect.fnUntraced(function*(repo: string, part: UpstreamPart, head: string) {
   if (part.commit === head) return "current" as const
@@ -204,6 +238,48 @@ export const installers = Effect.gen(function*() {
   return out
 })
 
+/** What a followed plugin has upstream that its recipe lacks, and a change of its description. Offline. */
+const followRows = Effect.fnUntraced(function*(r: PluginRecipe, repo: string, head: string) {
+  const f = r.recipe.follows!
+  const base = { plugin: r.plugin, source: f.source, path: f.path }
+  const now = yield* readFolder(repo, head, f.path, { fetch: false }).pipe(Effect.option)
+  if (Option.isNone(now)) {
+    const exists = Option.isSome(yield* objectId(repo, head, f.path))
+    return [{ kind: "follow", ...base, state: exists ? "not-in-cache" : "gone" } satisfies FollowRow]
+  }
+  const pkg = inspect(now.value.folder)
+  if (pkg._tag !== "AgentPlugin" && pkg._tag !== "HarnessPlugin") return [{ kind: "follow", ...base, state: "not-a-plugin" } satisfies FollowRow]
+  const have = new Set(r.recipe.parts.filter((p) => p.source === f.source).map((p) => p.path))
+  const taken = new Set(r.recipe.parts.map((p) => p.to))
+  const rows: Array<Row> = pluginParts(pkg)
+    .filter((x) => !have.has(`${f.path}/${x.path}`) && !taken.has(x.to))
+    .map((x) => ({ kind: "added", plugin: r.plugin, source: f.source, path: `${f.path}/${x.path}`, to: x.to, latest: short(head), class: "review" }) satisfies AddedRow)
+  if (f.revision !== head) {
+    const before = yield* readFolder(repo, f.revision, f.path, { fetch: false }).pipe(Effect.option)
+    const was = Option.map(before, (b) => inspect(b.folder))
+    if (Option.isSome(was) && (was.value._tag === "AgentPlugin" || was.value._tag === "HarnessPlugin")) {
+      const from = pluginDescription(was.value) ?? null, to = pluginDescription(pkg) ?? null
+      if (from !== to) rows.push({ kind: "manifest", ...base, revision: short(f.revision), latest: short(head), from, to, class: "review" } satisfies ManifestRow)
+    }
+  }
+  return rows
+})
+
+/** Downloads the files of followed plugin folders (both revisions), so that `outdated` can compare them offline. */
+export const prefetchFollowed = Effect.fnUntraced(function*() {
+  const store = yield* Store
+  if (store.layout !== "collection") return
+  const sources = yield* store.sources
+  for (const r of yield* store.recipes) {
+    const f = r.recipe.follows
+    const src = f && sources[f.source]
+    if (!f || !src || src.api) continue
+    const at = yield* cachedSource(f.source, src)
+    if (Option.isNone(at)) continue
+    for (const rev of [at.value.head, f.revision]) yield* readFolder(at.value.repo, rev, f.path, { fetch: true }).pipe(Effect.ignore)
+  }
+})
+
 export const outdatedRows = Effect.fn("outdatedRows")(function*() {
   const store = yield* Store
   const sources = yield* store.sources
@@ -218,6 +294,12 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
     for (const part of (yield* store.upstream(plugin)).parts) {
       const r = at.get(part.source)
       if (r) rows.push(yield* partStatus(r.repo, r.head, plugin, part))
+    }
+  }
+  if (store.layout === "collection") {
+    for (const r of yield* store.recipes) {
+      const at2 = r.recipe.follows && at.get(r.recipe.follows.source)
+      if (at2) rows.push(...yield* followRows(r, at2.repo, at2.head))
     }
   }
   const catalog = Option.getOrElse(yield* store.catalog, () => "")

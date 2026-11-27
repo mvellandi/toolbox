@@ -13,6 +13,9 @@ import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recip
 import { buildKey, lastSegment, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
 import { adjustMarkdown, setDescription, setSkillName } from "./adjust.ts"
+import { inspect } from "../packages/inspect.ts"
+import type { Problem } from "../packages/problem.ts"
+import { errors, render } from "../packages/problem.ts"
 
 /**
  * - `exact`: the input and the output match the recipe.
@@ -37,9 +40,11 @@ export interface PluginBuild {
   /** The cache key (see `buildKey`): builds/<plugin>/<key>. */
   readonly key: string
   readonly parts: ReadonlyArray<PartReport>
-  /** The built plugin; absent when a part is blocked. */
+  /** The built plugin; absent when a part is blocked or the plugin has errors. */
   readonly folder?: Folder
   readonly digest?: string
+  /** What the check of the built plugin found (an Agent Plugin, with valid skills). */
+  readonly problems?: ReadonlyArray<Problem>
 }
 
 export interface BuildOptions {
@@ -199,7 +204,10 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     if (!complete) builds.push({ plugin, key, parts: reports })
     else {
       const folder = entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      builds.push({ plugin, key, parts: reports, folder, digest: digest(folder) })
+      // A plugin that would install badly fails here, not at `use`.
+      const problems = inspect(folder, { built: true }).problems
+      if (errors(problems).length) builds.push({ plugin, key, parts: reports, problems })
+      else builds.push({ plugin, key, parts: reports, folder, digest: digest(folder), ...(problems.length && { problems }) })
     }
   }
   return builds
@@ -216,6 +224,12 @@ export const cacheBuilds = Effect.fnUntraced(function*(builds: ReadonlyArray<Plu
     if (!(yield* fs.exists(dir))) yield* writeFolder(dir, b.folder)
   }
 })
+
+/** Why a build has no folder: its blocked or drifted parts, and the errors of the built plugin. */
+export const buildFailures = (b: PluginBuild) => [
+  ...b.parts.filter((p) => p.state === "blocked" || p.state === "drifted").map((p) => `${b.plugin}/${p.to} (${p.source}): ${p.state}${p.reason ? `: ${p.reason}` : ""}`),
+  ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)
+]
 
 export const stateCounts = (b: PluginBuild) => {
   const n = new Map<string, number>()

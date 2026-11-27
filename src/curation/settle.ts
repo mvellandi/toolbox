@@ -6,6 +6,7 @@ import { CliError } from "effect/cli"
 import { buildsDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { digest, partEntries, writeFolder } from "../acquisition/folder.ts"
+import { errors, render } from "../packages/problem.ts"
 import type { PluginRecipe, Recipe } from "../store/recipe.ts"
 import { buildKey, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
@@ -66,7 +67,10 @@ export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecip
   const path = yield* Path.Path
   const targets = all.filter((r) => options.touched.has(r.plugin) || r.recipe.parts.some((p) => options.relink.has(p.source)))
   const builds = yield* buildPlugins(targets, { sources: options.sources, all, fetch: options.fetch, collectionRoot: options.collectionRoot })
-  const problems = builds.flatMap((b) => b.parts.filter((p) => p.state === "blocked").map((p) => `${b.plugin}/${p.to} (${p.source}): ${p.reason}`))
+  const problems = builds.flatMap((b) => [
+    ...b.parts.filter((p) => p.state === "blocked").map((p) => `${b.plugin}/${p.to} (${p.source}): ${p.reason}`),
+    ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)
+  ])
   if (problems.length) return yield* new SettleBlocked({ problems })
 
   const final: Array<PluginRecipe> = all.filter((r) => !targets.includes(r))

@@ -41,6 +41,8 @@ export const importCommand = Command.make(
     yield* Console.log(`${r.created ? "Created" : "Updated"} plugin ${into} ${r.version}: imported ${r.locals.join(", ")} from ${source} at ${r.head.slice(0, 7)}.`)
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
     if (r.dangling.length) yield* Console.log(`Links to skills that are not imported (they stay as they are):\n  ${r.dangling.join("\n  ")}`)
+    if (r.leftOut.length) yield* Console.log(`Left out, for one harness only: ${r.leftOut.join(", ")}`)
+    if (r.created && r.follows) yield* Console.log(`${into} follows ${source} ${r.follows}: \`tbx outdated\` lists what is added there, and \`tbx upgrade\` takes it after review.`)
     yield* Console.log(syncHint(into, r.users))
   }, (effect, { store }) => provide(effect, store))
 ).pipe(Command.withDescription("Import skill folders, or a whole plugin folder, from a source into a plugin's recipe"))

@@ -22,8 +22,17 @@ export type RecipePart = typeof RecipePart.Type
 
 const Texts = Schema.Record(Schema.String, Schema.String)
 
+/** The upstream plugin folder a recipe was imported from whole, and the revision its manifest was last taken at. */
+export const Follows = Schema.Struct({
+  source: Schema.String,
+  path: Schema.String,
+  revision: Schema.String
+})
+export type Follows = typeof Follows.Type
+
 export const Recipe = Schema.Struct({
   about: Schema.optionalKey(Schema.String),
+  follows: Schema.optionalKey(Follows),
   parts: Schema.Array(RecipePart),
   names: Schema.optionalKey(Texts),
   descriptions: Schema.optionalKey(Texts),

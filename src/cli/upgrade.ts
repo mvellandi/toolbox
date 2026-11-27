@@ -11,8 +11,8 @@ import { refreshNpm } from "../acquisition/npm.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import { describe } from "../curation/build.ts"
 import { collectionStore, EditRefused, sourceHead } from "../curation/edit.ts"
-import type { ServerRow, SkillRow } from "../curation/outdated.ts"
-import { installers, outdatedRows, serverPins } from "../curation/outdated.ts"
+import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/outdated.ts"
+import { installers, outdatedRows, prefetchFollowed, serverPins } from "../curation/outdated.ts"
 import { Reviewer } from "../curation/reviewer.ts"
 import type { Verdict } from "../curation/reviewer.ts"
 import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
@@ -20,7 +20,7 @@ import type { Write } from "../curation/settle.ts"
 import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { serverNote, skillNotes, summary } from "./outdated.ts"
+import { addedNote, manifestNote, serverNote, skillNotes, summary } from "./outdated.ts"
 import { json, store } from "./shared.ts"
 
 const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) =>
@@ -42,6 +42,7 @@ export const update = Command.make(
     const s = yield* Store
     const ids = Object.keys(yield* s.sources)
     const failures = yield* fetchSources(ids)
+    yield* prefetchFollowed()
     const pins = yield* serverPins
     yield* refreshNpm([...pins.map((p) => p.package), ...(yield* installers).map((i) => i.package)])
     const rows = yield* outdatedRows()
@@ -50,12 +51,17 @@ export const update = Command.make(
     } else {
       yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
       for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
-      yield* Console.log(summary(rows))
+      yield* Console.log(summary(rows, s.layout))
     }
   }, (effect, { store }) => provide(effect, store))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
 
-type Item = (SkillRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
+type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
+
+/** The id an item has for the reviewer, and in what is printed. */
+const keyOf = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : i.kind === "added" ? `${i.plugin}/${i.to}` : i.kind === "manifest" ? `${i.plugin}/plugin.json` : `${i.plugin}/${i.part}`)
+/** git's empty tree: a diff from it shows every file of a new folder. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 const ask = (question: string) =>
   Effect.promise(async () => {
@@ -107,11 +113,13 @@ export const upgrade = Command.make(
     const sources = new Set(tPlugins.flatMap((r) => r.recipe.parts.map((p) => p.source)))
     const failures = yield* fetchSources(sources)
     for (const f of failures) yield* Console.log(`not fetched: ${f}`)
+    yield* prefetchFollowed()
     yield* refreshNpm(tPins.map((p) => p.package))
     const rows = yield* outdatedRows()
     const items: Array<Item> = []
     for (const r of rows) {
       if (r.kind === "skill" && tPlugins.some((t) => t.plugin === r.plugin) && r.class !== "current") items.push({ ...r })
+      if ((r.kind === "added" || r.kind === "manifest") && tPlugins.some((t) => t.plugin === r.plugin)) items.push({ ...r })
       if (r.kind === "server" && r.state === "newer") {
         const pin = tPins.find((p) => p.id === r.id && p.package === r.package)
         if (pin) items.push({ ...r, arg: pin.arg })
@@ -136,15 +144,34 @@ export const upgrade = Command.make(
       yield* readFolder(at.repo, at.head, part.path, { fetch: true }).pipe(Effect.ignore)
       return (yield* git.run(at.repo, ["diff", part.revision, at.head, "--", file ?? part.path])).stdout
     })
+    /** What an item changes, as a diff: a skill's two versions, every file of an added folder, the followed plugin's manifest. */
+    const itemDiff = Effect.fnUntraced(function*(i: SkillRow | AddedRow | ManifestRow) {
+      if (i.kind === "skill") return yield* diffOf(i)
+      const at = heads.get(i.source)!
+      if (i.kind === "added") return (yield* git.run(at.repo, ["diff", EMPTY_TREE, at.head, "--", i.path])).stdout
+      const f = all.find((r) => r.plugin === i.plugin)!.recipe.follows!
+      return (yield* git.run(at.repo, ["diff", f.revision, at.head, "--", ...["plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "gemini-extension.json"].map((m) => `${i.path}/${m}`)])).stdout
+    })
 
     // --review: the reviewer reads what needs review; what it recommends counts as reviewed.
     if (review && !reviewed) {
-      const toReview = items.filter((i): i is SkillRow & Item => i.kind === "skill" && i.needsReview && i.class !== "kept" && heads.has(i.source))
+      const toReview = items.filter((i): i is (SkillRow | AddedRow | ManifestRow) & Item =>
+        i.kind !== "server" && (i.kind === "skill" ? i.needsReview && i.class !== "kept" : true) && heads.has(i.source))
       if (toReview.length) {
         const out = ["# Upstream changes to review", ""]
         const clip = (t: string) => (t.length > 60000 ? `${t.slice(0, 60000)}\n[... ${t.length - 60000} more characters not shown]` : t)
         const block = (title: string, text: string) => out.push(`### ${title}`, "<<<UNTRUSTED", clip(text.trimEnd()), "UNTRUSTED>>>", "")
         for (const i of toReview) {
+          if (i.kind === "added") {
+            out.push(`## Item ${keyOf(i)}`, `Source ${i.source}: ${i.path} is new upstream at ${i.latest}, in a plugin the collection follows. Applying adds it to ${i.plugin} as ${i.to}.`, "")
+            block("New files (diff)", yield* itemDiff(i))
+            continue
+          }
+          if (i.kind === "manifest") {
+            out.push(`## Item ${keyOf(i)}`, `Source ${i.source}: the description of the followed plugin ${i.path} changed. Applying sets it as ${i.plugin}'s description.`, "")
+            block("Plugin manifest (diff)", yield* itemDiff(i))
+            continue
+          }
           const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
           out.push(`## Item ${i.plugin}/${i.part}`, `Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ")}.`, "")
           for (const f of i.codeChanged ?? []) block(`Changed file ${f} (diff)`, yield* diffOf(i, `${part.path}/${f}`))
@@ -161,14 +188,14 @@ export const upgrade = Command.make(
         if ("problem" in answer) yield* Console.log(`${answer.problem}\nNothing from the review is applied.`)
         else {
           for (const i of toReview) {
-            const v: Verdict | undefined = answer.verdicts.get(`${i.plugin}/${i.part}`)
+            const v: Verdict | undefined = answer.verdicts.get(keyOf(i))
             if (!v) {
-              yield* Console.log(`\n${i.plugin}/${i.part}: no verdict; held.`)
+              yield* Console.log(`\n${keyOf(i)}: no verdict; held.`)
               continue
             }
             i.recommended = v.recommendation === "apply"
-            if (i.recommended && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
-            yield* Console.log(`\n${i.plugin}/${i.part}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}\n  ${v.summary ?? ""}`)
+            if (i.recommended && i.kind === "skill" && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
+            yield* Console.log(`\n${keyOf(i)}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}\n  ${v.summary ?? ""}`)
             for (const risk of v.risks ?? []) yield* Console.log(`  risk: ${risk}`)
             if (i.proposal?.description) yield* Console.log(`  new description: ${i.proposal.description}`)
             if (i.proposal?.short) yield* Console.log(`  new short: ${i.proposal.short}`)
@@ -180,10 +207,13 @@ export const upgrade = Command.make(
     const willApply = (i: Item) =>
       i.kind === "server"
         ? i.class === "ready" || (i.class === "review" && reviewed)
+        : i.kind === "added" || i.kind === "manifest"
+        ? heads.has(i.source) && (reviewed || i.recommended === true)
         : (i.class === "ready" || i.class === "review") && heads.has(i.source) && (!i.needsReview || reviewed || i.recommended === true)
-    const title = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : `${i.plugin}/${i.part}`)
-    const what = (i: Item) => (i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`)
-    const notes = (i: Item) => (i.kind === "server" ? serverNote(i) : skillNotes(i).join("; "))
+    const title = keyOf
+    const what = (i: Item) =>
+      i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : i.kind === "added" ? `${i.source} ${i.latest}` : i.kind === "manifest" ? `${i.source} ${i.revision}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`
+    const notes = (i: Item) => (i.kind === "server" ? serverNote(i) : i.kind === "added" ? addedNote(i) : i.kind === "manifest" ? manifestNote(i) : skillNotes(i).join("; "))
     const groups = { ready: "Ready", review: "Needs review (applied with --reviewed)", kept: "Kept" } as const
     for (const c of ["ready", "review", "kept"] as const) {
       const group = items.filter((i) => i.class === c)
@@ -194,6 +224,7 @@ export const upgrade = Command.make(
     if (diff) {
       for (const i of items) {
         if (i.kind === "skill" && i.upstream === "changed" && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* diffOf(i)).trimEnd()}`)
+        if ((i.kind === "added" || i.kind === "manifest") && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* itemDiff(i)).trimEnd()}`)
         if (i.kind === "server") yield* Console.log(`\n== ${title(i)}: ${what(i)}: versions and release notes: https://www.npmjs.com/package/${i.package}?activeTab=versions`)
       }
     }
@@ -225,6 +256,29 @@ export const upgrade = Command.make(
     const report: Array<string> = []
     let next = [...all]
     const touched = new Set<string>()
+    const bumped = new Set<string>()
+    const today = new Date().toISOString().slice(0, 10)
+    // A plugin the collection follows: added folders become parts; a new description goes into its plugin.json.
+    for (const i of apply) {
+      if (i.kind !== "added" && i.kind !== "manifest") continue
+      const at = heads.get(i.source)!
+      const r = next.find((x) => x.plugin === i.plugin)!
+      if (i.kind === "added") {
+        const id = yield* objectId(at.repo, at.head, i.path)
+        if (Option.isNone(id)) continue
+        const part = { source: i.source, path: i.path, to: i.to, revision: at.head, input: `git:${id.value}`, importedAt: today }
+        next = next.map((x) => (x.plugin === i.plugin ? { ...x, recipe: { ...x.recipe, parts: [...x.recipe.parts, part] } } : x))
+        report.push(`${title(i)}: added from ${i.source} ${i.latest}`)
+      } else {
+        const m = JSON.parse(new TextDecoder().decode(r.manifest)) as Record<string, unknown>
+        const { description: _, ...rest } = m
+        const manifest = new TextEncoder().encode(jsonText(i.to === null ? rest : { ...rest, description: i.to }))
+        next = next.map((x) => (x.plugin === i.plugin ? { ...x, manifest, recipe: { ...x.recipe, follows: { ...x.recipe.follows!, revision: at.head } } } : x))
+        report.push(`${title(i)}: description from ${i.source} ${i.latest}`)
+      }
+      touched.add(i.plugin)
+      bumped.add(i.plugin)
+    }
     for (const i of apply) {
       if (i.kind !== "skill") continue
       const at = heads.get(i.source)!
@@ -249,8 +303,8 @@ export const upgrade = Command.make(
       const settled = yield* settle(next, {
         sources: yield* s.sources,
         touched,
-        bump: new Set(),
-        relink: new Set(apply.filter((i): i is SkillRow => i.kind === "skill").map((i) => i.source)),
+        bump: bumped,
+        relink: new Set(apply.filter((i): i is SkillRow | AddedRow => i.kind === "skill" || i.kind === "added").map((i) => i.source)),
         fetch: true,
         collectionRoot: collectionRoot(s)
       })

@@ -9,7 +9,10 @@ import type { Folder } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, objectId, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
-import type { PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
+import type { Follows, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
+import { inspect, pluginParts, subfolder } from "../packages/inspect.ts"
+import { errors, warnings as pkgWarnings } from "../packages/problem.ts"
+import { NAME_RE, AGENT_PLUGIN_SCHEMA as PLUGIN_SCHEMA } from "../packages/formats.ts"
 import { lastSegment, placements } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import type { Write } from "./settle.ts"
@@ -22,8 +25,7 @@ export class EditRefused extends Schema.TaggedError<EditRefused>()("EditRefused"
 }
 
 const refuse = (reason: string) => new EditRefused({ reason })
-export const NAME_RE = /^(?!.*--)(?!.*\.\.)[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/
-const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+export { NAME_RE }
 const enc = new TextEncoder()
 const LINK_RE = /(?<![\w./-])\.\.\/([a-z0-9][a-z0-9-]*)\//g
 
@@ -67,21 +69,6 @@ const upstreamPath = (p: string) => {
   return !up || up.split("/").some((x) => x === ".." || x === ".") ? undefined : up
 }
 
-/** Links that leave the part's folder. */
-const outsideLinks = (folder: Folder) =>
-  folder.filter((e) => {
-    if (e.mode !== "link") return false
-    const target = new TextDecoder().decode(e.data)
-    if (target.startsWith("/")) return true
-    const parts: Array<string> = []
-    for (const seg of [...e.path.split("/").slice(0, -1), ...target.split("/")]) {
-      if (seg === "..") { if (!parts.pop()) return true }
-      else if (seg !== "." && seg !== "") parts.push(seg)
-    }
-    return false
-  }).map((e) => e.path)
-
-/** `../<name>/` links in a part's Markdown that point to no skill of the collection. */
 const danglingLinks = (folder: Folder, known: ReadonlySet<string>) => {
   const out = new Set<string>()
   for (const e of folder) {
@@ -130,7 +117,9 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
   const added: Array<RecipePart> = []
   const folders: Array<{ local: string; folder: Folder }> = []
   const warnings: Array<string> = []
-  let upstreamManifest: Record<string, unknown> | undefined
+  let newManifest: Record<string, unknown> | undefined
+  let follows: Follows | undefined
+  const leftOut: Array<string> = []
   const addSkill = (up: string, local: string, tree: string, folder: Folder, problems: Array<string>) => {
     if (!NAME_RE.test(local)) problems.push(`invalid skill name ${local}${a.paths.length === 1 ? "; use --as" : ""}`)
     if (taken.has(local)) problems.push(`${a.into} already has a skill ${local} (use \`tbx upgrade ${a.into}\`)`)
@@ -140,60 +129,48 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     added.push({ source: a.source, path: up, to: `skills/${local}`, revision: head, input: `git:${tree}`, importedAt: date })
     folders.push({ local, folder })
   }
+  const idOf = Effect.fnUntraced(function*(p: string) {
+    return Option.getOrThrow(yield* objectId(repo, head, p))
+  })
   for (const p of a.paths) {
     const up = upstreamPath(p)
     if (!up) return yield* refuse(`invalid upstream path: ${p}`)
     const read = yield* readFolder(repo, head, up, { fetch: a.fetch && !api }).pipe(Effect.catchTag("FolderUnreadable", (e) => Effect.fail(refuse(`${up}: ${e.reason}`))))
-    const problems: Array<string> = []
-    problems.push(...outsideLinks(read.folder).map((l) => `link outside the folder: ${l}`))
-    const manifestEntry = read.folder.find((e) => e.path === "plugin.json")
-    if (manifestEntry) {
-      // An Agent Plugin, imported whole: each skill is a part, and so is every other entry at its root.
+    const pkg = inspect(read.folder, { name: lastSegment(up) })
+    const problems = errors(pkg.problems).map((x) => `${x.path ? `${x.path}: ` : ""}${x.message}`)
+    warnings.push(...pkgWarnings(pkg.problems).map((x) => `${up}${x.path ? `/${x.path}` : ""}: ${x.message}`))
+    if (pkg._tag === "AgentPlugin" || pkg._tag === "HarnessPlugin") {
+      // A plugin, imported whole: each skill is a part, and so is every other entry it takes; the recipe follows the folder.
       if (a.paths.length > 1 || existing || Option.isSome(a.as)) return yield* refuse(`${up} is a plugin: import it on its own, into a new plugin, without --as`)
-      try {
-        upstreamManifest = JSON.parse(new TextDecoder().decode(manifestEntry.data)) as Record<string, unknown>
-      } catch {
-        return yield* refuse(`${up}/plugin.json is not valid JSON`)
-      }
-      const tops = [...new Set(read.folder.map((e) => e.path.split("/")[0]!))].filter((t) => t !== "plugin.json").sort()
-      for (const top of tops) {
-        if (top !== "skills") {
-          const id = yield* objectId(repo, head, `${up}/${top}`)
-          added.push({ source: a.source, path: `${up}/${top}`, to: top, revision: head, input: `git:${Option.getOrThrow(id)}`, importedAt: date })
-          continue
-        }
-        const names = [...new Set(read.folder.filter((e) => e.path.startsWith("skills/")).map((e) => e.path.split("/")[1]!))].sort()
-        for (const n of names) {
-          const folder = read.folder.filter((e) => e.path.startsWith(`skills/${n}/`)).map((e) => ({ ...e, path: e.path.slice(`skills/${n}/`.length) }))
-          if (!folder.some((e) => e.path === "SKILL.md")) {
-            problems.push(`skills/${n}: not a skill folder (no SKILL.md)`)
-            continue
-          }
-          addSkill(`${up}/skills/${n}`, n, Option.getOrThrow(yield* objectId(repo, head, `${up}/skills/${n}`)), folder, problems)
+      if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
+      const others = pluginParts(pkg).filter((x) => !x.to.startsWith("skills/")).map((x) => x.to)
+      for (const x of pluginParts(pkg)) {
+        const id = yield* idOf(`${up}/${x.path}`)
+        if (!x.to.startsWith("skills/")) added.push({ source: a.source, path: `${up}/${x.path}`, to: x.to, revision: head, input: `git:${id}`, importedAt: date })
+        else {
+          addSkill(`${up}/${x.path}`, lastSegment(x.to), id, subfolder(read.folder, x.path), problems)
+          if (x.path.split("/").length > 2 && others.length) warnings.push(`${x.path} moves up to ${x.to}: links from it to ${others.join(", ")} may need one \`../\` less`)
         }
       }
-      if (!folders.length) problems.push("the plugin has no skills")
-    } else {
-      if (!read.folder.some((e) => e.path === "SKILL.md")) problems.push("not a skill folder (no SKILL.md) or a plugin folder (no plugin.json)")
-      else addSkill(up, Option.getOrElse(a.as, () => lastSegment(up)), read.tree, read.folder, problems)
-    }
+      if (!pkg.skills.length) problems.push("the plugin has no skills")
+      const m = pkg.manifest as Record<string, unknown> | undefined ?? {}
+      const keep = ["description", "author", "homepage", "repository", "license", "keywords"].filter((k) => m[k] !== undefined && (k !== "author" || typeof m[k] === "string" || typeof (m[k] as { name?: unknown }).name === "string"))
+      newManifest = { $schema: PLUGIN_SCHEMA, name: a.into, version: typeof m.version === "string" ? m.version : "0.1.0", ...Object.fromEntries(keep.map((k) => [k, m[k]])) }
+      follows = { source: a.source, path: up, revision: head }
+      if (pkg._tag === "HarnessPlugin") leftOut.push(...pkg.harnessOnly)
+    } else if (pkg._tag === "Skill") {
+      addSkill(up, Option.getOrElse(a.as, () => lastSegment(up)), read.tree, read.folder, problems)
+    } else problems.push("not a skill folder (no SKILL.md) or a plugin folder (no plugin manifest)")
     if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
   }
 
   const created = !existing
   // A new plugin's manifest: an imported plugin's own (named as in the collection), or a new one.
-  const keep = ["description", "author", "homepage", "repository", "license", "keywords"] as const
   const manifest = existing?.manifest ??
-    enc.encode(json(upstreamManifest
-      ? {
-        $schema: PLUGIN_SCHEMA,
-        name: a.into,
-        version: typeof upstreamManifest.version === "string" ? upstreamManifest.version : "0.1.0",
-        ...Object.fromEntries(keep.filter((k) => upstreamManifest![k] !== undefined).map((k) => [k, upstreamManifest![k]])),
-        ...(Option.isSome(a.description) && { description: a.description.value })
-      }
+    enc.encode(json(newManifest
+      ? { ...newManifest, ...(Option.isSome(a.description) && { description: a.description.value }) }
       : { $schema: PLUGIN_SCHEMA, name: a.into, version: "0.1.0", description: Option.getOrElse(a.description, () => `Skills imported from ${a.source}.`) }))
-  const recipe: Recipe = existing ? { ...existing.recipe, parts: [...existing.recipe.parts, ...added] } : { parts: added }
+  const recipe: Recipe = existing ? { ...existing.recipe, parts: [...existing.recipe.parts, ...added] } : { ...(follows && { follows }), parts: added }
   const next = replaceRecipe(all, { plugin: a.into, recipe, manifest })
   const settled = yield* settle(next, {
     sources: yield* store.sources,
@@ -215,6 +192,8 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     relinked: settled.changed.filter((c) => c.plugin !== a.into),
     dangling,
     warnings,
+    leftOut,
+    follows: follows?.path,
     users: yield* toolboxesWith(a.into),
     writes
   }

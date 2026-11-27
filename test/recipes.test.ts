@@ -117,7 +117,56 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   assert.equal(got["skills/a/SKILL.md"], fs.readFileSync(path.join(up, "plugins/pl/skills/a/SKILL.md"), "utf8"))
   assert.ok(fs.statSync(path.join(built, "mine/scripts/run.mjs")).mode & 0o100, "modes are kept")
   assert.equal(ok(["adapt", "mine"]), "mine: nothing to adjust.\n")
-  assert.ok(fs.existsSync(path.join(coll, "plugins/mine/recipe.json")))
+  assert.deepEqual(Object.keys(json("plugins/mine/recipe.json").follows), ["source", "path", "revision"])
+
+  // Following: a skill added upstream and a new plugin description need review, then come in.
+  write(up, {
+    "plugins/pl/plugin.json": { $schema: PLUGIN_SCHEMA, name: "pl", version: "1.3.0", description: "A better plugin.", license: "MIT" },
+    "plugins/pl/skills/c/SKILL.md": "---\nname: c\ndescription: C.\n---\n\nNew.\n"
+  })
+  git(up, ["add", "-A"])
+  git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "more"])
+  ok(["update"])
+  const out = ok(["outdated"])
+  assert.match(out, /needs review mine\/skills\/c\tup [0-9a-f]{7}\tnew upstream at plugins\/pl\/skills\/c; not in mine yet/)
+  assert.match(out, /ready {8}mine\/scripts\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tnewer commit, this part unchanged/)
+  assert.match(out, /needs review mine\/plugin\.json\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tplugin description changed upstream: "A plugin\." -> "A better plugin\."/)
+  const first = ok(["upgrade", "mine", "--yes"])
+  assert.match(first, /Needs review \(applied with --reviewed\):\n {4}mine\/skills\/c/)
+  assert.ok(!json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"), "not without review")
+  const applied = ok(["upgrade", "mine", "--reviewed", "--yes"])
+  assert.match(applied, /mine\/skills\/c: added from up [0-9a-f]{7}/)
+  assert.match(applied, /mine\/plugin\.json: description from up/)
+  assert.equal(json("plugins/mine/plugin.json").description, "A better plugin.")
+  assert.equal(json("plugins/mine/plugin.json").version, "1.2.1")
+  assert.ok(json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"))
+  const after = ok(["outdated"])
+  assert.match(after, /up to date {3}mine\/skills\/c\t/)
+  assert.doesNotMatch(after, /needs review|plugin\.json/)
+})
+
+test("import of a harness plugin: its skills, the folders they link to and license files; harness-only parts are left out", () => {
+  const { up, root, ok, json } = setup()
+  write(up, {
+    "ext/hp/.claude-plugin/plugin.json": { name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT", skills: ["./skills/eng/a"] },
+    "ext/hp/.cursor-plugin/plugin.json": { name: "hp" },
+    "ext/hp/LICENSE": "MIT\n",
+    "ext/hp/commands/go.md": "go\n",
+    "ext/hp/references/flow.md": "flow\n",
+    "ext/hp/skills/eng/a/SKILL.md": "---\nname: a\ndescription: A.\n---\n\nSee ../../../references/flow.md\n",
+    "ext/hp/skills/eng/wip/SKILL.md": "---\nname: wip\ndescription: Not listed.\n---\n"
+  })
+  git(up, ["add", "-A"])
+  git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "hp"])
+  const out = ok(["import", "up", "ext/hp", "--into", "hp"])
+  assert.match(out, /^Created plugin hp 2\.0\.0: imported a from up/)
+  assert.match(out, /Left out, for one harness only: \.claude-plugin, \.cursor-plugin, commands/)
+  assert.deepEqual(json("plugins/hp/plugin.json"), { $schema: PLUGIN_SCHEMA, name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT" })
+  assert.deepEqual(json("plugins/hp/recipe.json").parts.map((p: { to: string }) => p.to), ["LICENSE", "references", "skills/a"])
+  const built = path.join(root, "built-hp")
+  ok(["build", "--offline", "--out", built])
+  assert.deepEqual(Object.keys(files(path.join(built, "hp"))).sort(), ["LICENSE", "plugin.json", "references/flow.md", "skills/a/SKILL.md"])
+  assert.match(ok(["source", "fetch", "up"]), /plugin ext\/hp\tClaude Code, Cursor\t2 skills\t\(imported whole: hp\)/)
 })
 
 test("recipe commands give the same plugin contents as the legacy CLI", { skip: legacySkip }, () => {

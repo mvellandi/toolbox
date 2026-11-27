@@ -9,6 +9,7 @@ import { stateDir } from "../acquisition/approvals.ts"
 import { Git } from "../acquisition/git.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
+import { errors, render } from "../packages/problem.ts"
 import { ProjectMissing } from "../installation/errors.ts"
 import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installation/journal.ts"
 import type { Op } from "../installation/journal.ts"
@@ -82,7 +83,10 @@ const buildMissing = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string
   yield* cacheBuilds(builds)
   const blocked = builds.filter((b) => !b.folder)
   if (blocked.length) {
-    const why = blocked.flatMap((b) => b.parts.filter((p) => p.state !== "exact" && p.state !== "adjusted").map((p) => `${b.plugin}/${p.to}: ${p.state}${p.reason ? ` (${p.reason})` : ""}`))
+    const why = blocked.flatMap((b) => [
+      ...b.parts.filter((p) => p.state !== "exact" && p.state !== "adjusted").map((p) => `${b.plugin}/${p.to}: ${p.state}${p.reason ? ` (${p.reason})` : ""}`),
+      ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)
+    ])
     return yield* new PlanRefused({ reason: `cannot build: ${why.join("; ")}` })
   }
   yield* Console.log(`Built ${builds.map((b) => b.plugin).join(", ")}.`)

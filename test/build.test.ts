@@ -55,7 +55,7 @@ test("build fetches missing blobs of a blobless cache, and never offline", () =>
   storeBase(store, up)
   write(store, {
     "definitions/all.json": { name: "all", plugins: ["p2"] },
-    "plugins/p2/plugin.json": { name: "p2" },
+    "plugins/p2/plugin.json": { $schema: PLUGIN_SCHEMA, name: "p2" },
     "plugins/p2/upstream.json": { parts: [{ source: "up", path: "skills/helper", commit, local: "skills/helper", hash: "0000000000000000" }] }
   })
   const cache = path.join(home, ".cache", "toolbox-sources")
