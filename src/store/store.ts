@@ -204,3 +204,6 @@ function makeStore(root: string, layout: Layout, fs: FileSystem.FileSystem, path
 
   return Store.of({ root, layout, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, recipes, adapt, upstream, sources, servers, hasServer, catalog })
 }
+
+/** The collection's folder, for its own adapters; None for a legacy store. */
+export const collectionRoot = (s: Store["Service"]) => (s.layout === "collection" ? Option.some(s.root) : Option.none<string>())

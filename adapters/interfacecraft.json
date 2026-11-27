@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "interfacecraft",
+  "vendor": { "name": "Interface Craft (Josh Puckett)", "home": "https://www.interfacecraft.dev" },
+  "installer": { "package": "@interfacecraft/install", "version": "0.1.0", "read": "2026-11-25" },
+  "request": {
+    "url": "https://www.interfacecraft.dev/api/skills/members",
+    "headers": { "Authorization": "Bearer {token}", "Accept": "application/json" }
+  },
+  "response": {
+    "skills": "skills",
+    "name": "name",
+    "files": "files",
+    "path": "path",
+    "content": "content",
+    "encoding": "base64"
+  }
+}

@@ -42,12 +42,3 @@ export const readNpmCache = Effect.gen(function*() {
   if (Option.isNone(text)) return {} as NpmCache
   return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(NpmCache))(text.value).pipe(Effect.orElseSucceed(() => ({}) as NpmCache))
 })
-
-/**
- * Vendor installers that paid-source adapters follow (read on 2026-11-25). `outdated` reports a
- * newer installer on npm. Moves to the adapter files in adapters/ in phase 3.
- */
-export const VENDOR_INSTALLERS: Readonly<Record<string, { readonly package: string; readonly version: string }>> = {
-  aiforui: { package: "@aiforui/install", version: "0.1.7" },
-  interfacecraft: { package: "@interfacecraft/install", version: "0.1.0" }
-}

@@ -1,7 +1,7 @@
 // Settling a collection after its recipes change: rebuild the plugins concerned, record each
 // part's new output, bump the version of every plugin whose contents changed, and cache the
 // builds. This replaces the legacy CLI's relink, adapt and version bump.
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { CliError } from "effect/cli"
 import { buildsDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
@@ -58,13 +58,14 @@ export interface SettleOptions {
   /** Sources whose placements changed: every plugin with a part from one is rebuilt too. */
   readonly relink: ReadonlySet<string>
   readonly fetch: boolean
+  readonly collectionRoot: Option.Option<string>
 }
 
 export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecipe>, options: SettleOptions) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const targets = all.filter((r) => options.touched.has(r.plugin) || r.recipe.parts.some((p) => options.relink.has(p.source)))
-  const builds = yield* buildPlugins(targets, { sources: options.sources, all, fetch: options.fetch })
+  const builds = yield* buildPlugins(targets, { sources: options.sources, all, fetch: options.fetch, collectionRoot: options.collectionRoot })
   const problems = builds.flatMap((b) => b.parts.filter((p) => p.state === "blocked").map((p) => `${b.plugin}/${p.to} (${p.source}): ${p.reason}`))
   if (problems.length) return yield* new SettleBlocked({ problems })
 

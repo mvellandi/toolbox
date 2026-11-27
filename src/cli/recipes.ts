@@ -3,6 +3,7 @@
 import { Console, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { Git } from "../acquisition/git.ts"
+import { Secrets } from "../acquisition/secrets.ts"
 import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
 import { applyWrites } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
@@ -11,7 +12,7 @@ import { store } from "./shared.ts"
 
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Use only the source cache; download nothing"), Flag.withDefault(false))
 const description = Flag.String("description").pipe(Flag.withDescription("Description of a plugin this creates"), Flag.optional)
-const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) => effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer))
+const provide = <A, E, R>(effect: Effect.Effect<A, E, R>, s: Option.Option<string>) => effect.pipe(Effect.provide(Store.layer(s)), Effect.provide(Git.layer), Effect.provide(Secrets.layer))
 
 const write = Effect.fnUntraced(function*(writes: ReadonlyArray<Write>) {
   yield* applyWrites((yield* Store).root, writes)

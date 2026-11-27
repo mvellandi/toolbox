@@ -9,6 +9,7 @@ import { list } from "./cli/list.ts"
 import { outdated } from "./cli/outdated.ts"
 import { adaptCommand, addPluginCommand, createCommand, dropCommand, importCommand, moveCommand, removePluginCommand } from "./cli/recipes.ts"
 import { skills } from "./cli/skills.ts"
+import { source } from "./cli/source.ts"
 import { status } from "./cli/status.ts"
 
 declare const TBX_VERSION: string
@@ -29,6 +30,7 @@ const tbx = Command.make("tbx").pipe(
     outdated,
     removePluginCommand,
     skills,
+    source,
     status
   ])
 )

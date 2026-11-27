@@ -4,7 +4,8 @@ import { writeFolder } from "../acquisition/folder.ts"
 import { Git } from "../acquisition/git.ts"
 import type { PluginBuild } from "../curation/build.ts"
 import { buildPlugins, cacheBuilds, stateCounts } from "../curation/build.ts"
-import { Store } from "../store/store.ts"
+import { collectionRoot, Store } from "../store/store.ts"
+import { Secrets } from "../acquisition/secrets.ts"
 import { json, store } from "./shared.ts"
 
 export class BuildIncomplete extends Schema.TaggedError<BuildIncomplete>()("BuildIncomplete", {
@@ -54,7 +55,7 @@ export const build = Command.make(
       }
     }
     const targets = plugins.length ? all.filter((r) => plugins.includes(r.plugin)) : all
-    const builds = yield* buildPlugins(targets, { sources: yield* s.sources, all, fetch: !offline })
+    const builds = yield* buildPlugins(targets, { sources: yield* s.sources, all, fetch: !offline, collectionRoot: collectionRoot(s) })
 
     yield* cacheBuilds(builds)
     if (Option.isSome(out)) for (const b of builds) if (b.folder) yield* writeFolder(path.resolve(out.value, b.plugin), b.folder)
@@ -65,5 +66,5 @@ export const build = Command.make(
     }
     const blocked = builds.filter((b) => !b.folder).map((b) => b.plugin)
     if (blocked.length) return yield* new BuildIncomplete({ blocked })
-  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer)))
+  }, (effect, { store }) => effect.pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
 ).pipe(Command.withDescription("Build plugins from their recipes into the cache, and report each part as exact, adjusted, drifted or blocked"))

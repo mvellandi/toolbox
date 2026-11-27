@@ -3,7 +3,8 @@ import { CliError, Command, Flag } from "effect/cli"
 import { Git } from "../acquisition/git.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
 import { initCollection, migrateStore } from "../store/migrate.ts"
-import { Store } from "../store/store.ts"
+import { collectionRoot, Store } from "../store/store.ts"
+import { Secrets } from "../acquisition/secrets.ts"
 import { printBuilds } from "./build.ts"
 
 export class MigrationCheckFailed extends Schema.TaggedError<MigrationCheckFailed>()("MigrationCheckFailed", {
@@ -49,7 +50,7 @@ const migrate = Command.make(
     const builds = yield* Effect.gen(function*() {
       const s = yield* Store
       const all = yield* s.recipes
-      const builds = yield* buildPlugins(all, { sources: yield* s.sources, all, fetch: !offline })
+      const builds = yield* buildPlugins(all, { sources: yield* s.sources, all, fetch: !offline, collectionRoot: collectionRoot(s) })
       yield* cacheBuilds(builds)
       return builds
     }).pipe(Effect.provide(Store.layer(Option.some(target))))
@@ -64,7 +65,7 @@ const migrate = Command.make(
     }
     if (off) return yield* new MigrationCheckFailed({ dir: target, parts: off })
     yield* Console.log(`\nThe old store is unchanged. Next: put ${target} under git and push it to a private repository.`)
-  }, (effect, { from }) => effect.pipe(Effect.provide(Store.layer(from)), Effect.provide(Git.layer)))
+  }, (effect, { from }) => effect.pipe(Effect.provide(Store.layer(from)), Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
 ).pipe(Command.withDescription("Write a collection from a legacy store, then build it and compare every part"))
 
 export const collection = Command.make("collection").pipe(

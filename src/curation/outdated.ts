@@ -8,13 +8,14 @@
 //   blocked  the store's copy has local edits
 //   kept     removed upstream; nothing to apply
 import { Clock, Effect, FileSystem, Option, Path } from "effect"
-import { cachedSource, readNpmCache, VENDOR_INSTALLERS } from "../acquisition/cache.ts"
+import { loadAdapter } from "../acquisition/adapter.ts"
+import { cachedSource, readNpmCache } from "../acquisition/cache.ts"
 import type { NpmCache } from "../acquisition/cache.ts"
 import { changedPaths, fileAt, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
 import { treeHash } from "../acquisition/tree-hash.ts"
 import type { UpstreamPart } from "../store/schema.ts"
 import { frontmatter } from "../store/frontmatter.ts"
-import { Store } from "../store/store.ts"
+import { collectionRoot, Store } from "../store/store.ts"
 import { catalogFacts } from "./catalog.ts"
 
 const short = (sha: string) => sha.slice(0, 7)
@@ -206,7 +207,10 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
     }
   }
   for (const [id, src] of Object.entries(sources)) {
-    const inst = src.api ? VENDOR_INSTALLERS[src.api] : undefined
+    if (!src.api) continue
+    // The adapter names the vendor's installer it follows; an unknown or invalid adapter has no row.
+    const adapter = yield* loadAdapter(src.api, collectionRoot(store)).pipe(Effect.option)
+    const inst = Option.getOrUndefined(adapter)?.adapter.installer
     if (!inst) continue
     const latest = cache[inst.package]?.latest ?? null
     rows.push({ kind: "adapter", source: id, package: inst.package, readVersion: inst.version, latest, state: !latest ? "unknown" : latest === inst.version ? "current" : "newer" })

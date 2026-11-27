@@ -2,10 +2,13 @@
 // adjusted (name, links, names, description) and placed at its `to` path; plugin.json is
 // added from the collection. Each part is reported as exact, adjusted, drifted or blocked.
 import { Effect, FileSystem, Option, Path } from "effect"
+import { CliError } from "effect/cli"
+import { loadAdapter } from "../acquisition/adapter.ts"
 import { buildsDir, cacheDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
 import { digest, legacyDigest, readFolder, writeFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
+import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { buildKey, lastSegment, placements } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
@@ -43,8 +46,16 @@ export interface BuildOptions {
   readonly sources: Readonly<Record<string, Source>>
   /** Every recipe in the collection: links between plugins resolve against all of them. */
   readonly all: ReadonlyArray<PluginRecipe>
-  /** Download what the cache lacks (blobs, newer branches, a missing clone). */
+  /** Download what the cache lacks (blobs, newer branches, a missing clone, a vendor's current content). */
   readonly fetch: boolean
+  /** The collection, for its own vendor adapters (None for a legacy store). */
+  readonly collectionRoot: Option.Option<string>
+}
+
+/** The message a typed error prints, for a part's reason. */
+const describe = (e: unknown) => {
+  const m = (e as Record<PropertyKey, unknown>)[CliError.userMessage]
+  return typeof m === "string" ? m : String((e as { message?: unknown }).message ?? e)
 }
 
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
@@ -82,6 +93,14 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
   const cache = yield* cacheDir
   const index = placements(options.all)
 
+  // A vendor's current content, fetched with the user's token: once per source and run.
+  const vendorFetch = (id: string, adapterId: string) =>
+    loadAdapter(adapterId, options.collectionRoot).pipe(
+      Effect.flatMap((a) => fetchVendor(id, a.adapter)),
+      Effect.map((r): { repo: string; fetched: boolean } | string => ({ repo: r.repo, fetched: true })),
+      Effect.catch((e) => Effect.succeed(describe(e)))
+    )
+
   // Per source, once per run: the cache repository, or why there is none.
   const repos = new Map<string, { repo: string; fetched: boolean } | string>()
   const sourceRepo = Effect.fnUntraced(function*(id: string) {
@@ -94,8 +113,9 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
       const repo = path.join(cache, src.api ? `${id}.snapshots` : `${id}.git`)
       const present = yield* fs.exists(repo).pipe(Effect.orElseSucceed(() => false))
       if (present) result = { repo, fetched: false }
-      else if (src.api) result = "no snapshot in the cache: fetch it with your token (`tbx update`)"
-      else if (!options.fetch || !src.url) result = "not in the cache (offline)"
+      else if (src.api) {
+        result = options.fetch ? yield* vendorFetch(id, src.api) : "no snapshot in the cache (offline)"
+      } else if (!options.fetch || !src.url) result = "not in the cache (offline)"
       else {
         result = yield* clone(src.url, repo).pipe(
           Effect.as<{ repo: string; fetched: boolean } | string>({ repo, fetched: true }),
@@ -113,13 +133,28 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     if (typeof at === "string") return { report: report("blocked", { reason: at }) }
     const api = options.sources[part.source]?.api !== undefined
     let commit = yield* resolveCommit(at.repo, part.revision)
-    if (Option.isNone(commit) && options.fetch && !api && !at.fetched) {
-      const ok = yield* fetchBranches(at.repo).pipe(Effect.as(true), Effect.catchTag("FetchFailed", () => Effect.succeed(false)))
-      repos.set(part.source, { repo: at.repo, fetched: true })
-      if (ok) commit = yield* resolveCommit(at.repo, part.revision)
+    // A vendor snapshot that is not here: fetch the vendor's current content, which counts only if it
+    // is what the recipe recorded (its input); otherwise it is drifted, and not built until reviewed.
+    let vendorHead = false
+    if (Option.isNone(commit) && options.fetch && !at.fetched) {
+      if (api) {
+        const src = options.sources[part.source]!
+        const r = yield* vendorFetch(part.source, src.api!)
+        repos.set(part.source, typeof r === "string" ? r : { repo: at.repo, fetched: true })
+        if (typeof r === "string") return { report: report("blocked", { reason: r }) }
+      } else {
+        const ok = yield* fetchBranches(at.repo).pipe(Effect.as(true), Effect.catchTag("FetchFailed", () => Effect.succeed(false)))
+        repos.set(part.source, { repo: at.repo, fetched: true })
+        if (ok) commit = yield* resolveCommit(at.repo, part.revision)
+      }
+    }
+    const now = repos.get(part.source)
+    if (Option.isNone(commit) && api && typeof now === "object" && now.fetched) {
+      commit = yield* resolveCommit(at.repo, "HEAD")
+      vendorHead = true
     }
     if (Option.isNone(commit)) {
-      return { report: report("blocked", { reason: `${api ? "snapshot" : "commit"} ${part.revision.slice(0, 7)} is not in the cache${api ? "" : " or upstream"}` }) }
+      return { report: report("blocked", { reason: `${api ? "snapshot" : "commit"} ${part.revision.slice(0, 7)} is not in the cache${api ? (options.fetch ? "" : " (offline)") : " or upstream"}` }) }
     }
     const read = yield* readFolder(at.repo, commit.value, part.path, { fetch: options.fetch && !api }).pipe(
       Effect.map((r) => ({ ok: true as const, ...r })),
@@ -127,6 +162,9 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     )
     if (!read.ok) return { report: report("blocked", { reason: read.reason }) }
     const input = `git:${read.tree}`
+    if (vendorHead && part.input !== input) {
+      return { report: report("drifted", { input, reason: "the vendor's current version differs from the reviewed one; review it with `tbx upgrade`" }) }
+    }
     const local = lastSegment(part.to)
     const adjusted = adjustPart(read.folder, local, {
       plugin,

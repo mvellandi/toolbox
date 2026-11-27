@@ -1,15 +1,17 @@
 // Changing a collection's recipes and toolboxes: import, adapt, move, drop, and the toolbox
 // list edits. Each operation works on the recipes in memory, settles them (settle.ts) and
 // returns the files to write; the command writes them and reports.
-import { Clock, Effect, FileSystem, Option, Path, Schema } from "effect"
+import { Clock, Console, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { CliError } from "effect/cli"
+import { loadAdapter } from "../acquisition/adapter.ts"
 import { cacheDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
+import { fetchVendor } from "../acquisition/vendor.ts"
 import type { PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { lastSegment, placements } from "../store/recipe.ts"
-import { Store } from "../store/store.ts"
+import { collectionRoot, Store } from "../store/store.ts"
 import type { Write } from "./settle.ts"
 import { json, settle } from "./settle.ts"
 
@@ -46,7 +48,11 @@ export const sourceHead = Effect.fnUntraced(function*(id: string, fetch: boolean
   const repo = path.join(yield* cacheDir, src.api ? `${id}.snapshots` : `${id}.git`)
   const present = yield* fs.exists(repo)
   if (src.api) {
-    if (!present) return yield* refuse(`${id}: no snapshot in the cache yet; vendor fetching arrives with the adapters (phase 3)`)
+    if (fetch) {
+      const adapter = yield* loadAdapter(src.api, collectionRoot(store))
+      const r = yield* fetchVendor(id, adapter.adapter)
+      if (r.unavailable.length) yield* Console.error(`${id}: not available to this token: ${r.unavailable.join("; ")}`)
+    } else if (!present) return yield* refuse(`${id}: no snapshot in the cache (offline)`)
   } else if (fetch) {
     if (!src.url) return yield* refuse(`${id}: no url in sources.json`)
     yield* (present ? fetchBranches(repo) : clone(src.url, repo)).pipe(Effect.mapError((e) => refuse(`cannot fetch ${id}: ${e.reason}`)))
@@ -151,7 +157,8 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     touched: new Set([a.into]),
     bump: created ? new Set() : new Set([a.into]),
     relink: new Set([a.source]),
-    fetch: a.fetch
+    fetch: a.fetch,
+    collectionRoot: Option.some(store.root)
   })
   const writes: Array<Write> = created ? [{ path: `plugins/${a.into}/plugin.json`, data: manifest }, ...settled.writes] : [...settled.writes]
 
@@ -179,7 +186,7 @@ export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: bo
   if (!all.some((r) => r.plugin === plugin)) {
     return yield* refuse((yield* store.pluginNames).includes(plugin) ? `${plugin} is authored (no recipe.json); nothing to adapt` : `unknown plugin: ${plugin}`)
   }
-  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch })
+  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: Option.some(store.root) })
   const c = settled.changed.find((x) => x.plugin === plugin)
   return { parts: c?.parts ?? [], version: c?.version, users: yield* toolboxesWith(plugin), writes: c?.parts.length ? settled.writes : [] }
 })
@@ -233,7 +240,7 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
   next = replaceRecipe(next, { plugin: into, recipe: dstRecipe, manifest: dstManifest })
   const touched = new Set([into, ...(emptied ? [] : [from])])
   const bump = new Set([...(created ? [] : [into]), ...(emptied ? [] : [from])])
-  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch })
+  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch, collectionRoot: Option.some(store.root) })
 
   // Toolboxes keep every skill: the target joins each toolbox that has the source plugin.
   const writes: Array<Write> = [...(created ? [{ path: `plugins/${into}/plugin.json`, data: dstManifest }] : []), ...settled.writes]
@@ -276,7 +283,8 @@ export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: Re
     touched: new Set([plugin]),
     bump: new Set([plugin]),
     relink: new Set(dropped.map((p) => p.source)),
-    fetch
+    fetch,
+    collectionRoot: Option.some(store.root)
   })
   // Mentions left in the built plugins (links or backticked names); they stay as they are.
   const mentions = new Set<string>()

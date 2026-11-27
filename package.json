@@ -17,7 +17,8 @@
     "dist/tbx.mjs",
     "dist/THIRD_PARTY_LICENSES.txt",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "adapters"
   ],
   "engines": {
     "node": ">=22.19.0"

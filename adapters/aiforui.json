@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "aiforui",
+  "vendor": { "name": "aiforui.dev (Emil Kowalski)", "home": "https://aiforui.dev" },
+  "installer": { "package": "@aiforui/install", "version": "0.1.7", "read": "2026-11-25" },
+  "request": {
+    "url": "https://aiforui.vercel.app/api/install",
+    "query": { "token": "{token}", "files": "nested" },
+    "headers": { "Accept": "application/json" }
+  },
+  "response": {
+    "skills": "skills",
+    "name": "name",
+    "files": "files",
+    "path": "name",
+    "content": "content",
+    "encoding": { "field": "encoding", "default": "utf8" },
+    "unavailable": { "list": "unavailable", "text": "{id}: {reason}" }
+  }
+}

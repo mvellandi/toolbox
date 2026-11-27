@@ -1,6 +1,6 @@
-# Vendor adapters (design note, draft for review)
+# Vendor adapters (design note)
 
-Status: **draft**, 2026-11-27. Phase 3 builds on it, so it is reviewed before any code.
+Status: **decided**, 2026-11-27. The owner's answers are at the end.
 
 ## The idea
 
@@ -18,9 +18,7 @@ The CLI ships its adapters in the repository's `adapters/` folder, bundled into 
   "id": "example-vendor",
   "vendor": {
     "name": "Example Vendor",
-    "home": "https://example.com",
-    "membership": "https://example.com/pricing",
-    "terms": "https://example.com/terms"
+    "home": "https://example.com"
   },
   "installer": { "package": "@example/install", "version": "0.1.0", "read": "2026-11-25" },
   "request": {
@@ -40,7 +38,7 @@ The CLI ships its adapters in the repository's `adapters/` folder, bundled into 
 }
 ```
 
-- `vendor`: what `tbx` prints for users. `membership` and `terms` are optional (some vendors have no separate page).
+- `vendor`: what `tbx` prints for users: the vendor's name and home page, where to learn about a membership and its terms.
 - `installer`: the vendor's own installer, which the adapter follows. The adapter author read this version on the given date. `outdated` reports a newer version on npm, which means re-reading it.
 - `request`: always a GET over `https`. `{token}` appears **exactly once**, in a header value or a query value. The host is the URL's host and cannot be built from response data.
 - `response`: field names (dot paths) into the JSON body: the list of skills, each skill's name and files, each file's path and content. Content is text, or base64 when `encoding` says so (a fixed value, or a field with a default). `unavailable` lists skills the token does not cover, which are printed as a warning.
@@ -59,9 +57,9 @@ A schema decodes the file, so an adapter with an unknown field, a second `{token
 
 Tests run a mock vendor (a local HTTP server) and a fake credential store on `PATH`, as the legacy tests do. They cover 401, 403, 429, redirects, oversized and malformed bodies, unsafe paths, a missing token, a refused approval and a changed host. The test-only URL override accepts only `http://localhost` or `127.0.0.1`.
 
-## Questions for the owner
+## Decisions (owner, 2026-11-27)
 
-1. **Approval on first use**, per source and host: acceptable, or too much friction? Recommended: keep it. It costs one prompt per vendor, and it is what makes collection adapters safe to allow.
-2. **Linux:** `secret-tool` is required for paid sources, with no file fallback. Recommended: yes. A plaintext token file is what the credential store exists to avoid.
-3. **Vendor details:** the catalog has the home pages (aiforui.dev, interfacecraft.dev). I do not know their pricing or terms pages. Should I look them up on the vendors' sites, or do you want to fill them in?
-4. **One vendor's API takes the token in the URL query.** That is the vendor's design, and `tbx` follows it as the official installer does: https only, the approved host only, and never printed. Is that acceptable, or should that adapter carry a warning?
+1. **Approval on first use**, per source and host: yes.
+2. **Linux:** `secret-tool` is required for paid sources; no file fallback.
+3. **Vendor details:** the home page only.
+4. **A token in the URL query** (one vendor's API): acceptable, as the vendor's own installer does it; https, the approved host only, never printed.
