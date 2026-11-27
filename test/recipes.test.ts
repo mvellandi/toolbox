@@ -1,0 +1,116 @@
+// The commands that change a collection: import, adapt, move, drop, create, add-plugin,
+// remove-plugin. With LEGACY_TOOLBOX, the same steps on a legacy store must give the same
+// plugin contents.
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
+import { test } from "node:test"
+import { files, storeBase, upstreamRepo, write } from "./fixtures.ts"
+import { legacy, legacySkip, tbx, tmpDir } from "./helpers.ts"
+
+function setup() {
+  const root = tmpDir("tbx-recipes-")
+  const { up, commit } = upstreamRepo(root)
+  const store = path.join(root, "store"), home = path.join(root, "home"), coll = path.join(root, "coll")
+  const env = { HOME: home, XDG_CACHE_HOME: path.join(home, "xdg") }
+  storeBase(store, up)
+  write(store, { "definitions/all.json": { name: "all", plugins: [] } })
+  const m = tbx(["collection", "migrate", "--from", store, "--to", coll], env)
+  assert.equal(m.status, 0, m.stderr)
+  const run = (args: Array<string>) => tbx([...args, "--store", coll], env)
+  const ok = (args: Array<string>) => {
+    const r = run(args)
+    assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr}${r.stdout}`)
+    return r.stdout
+  }
+  const json = (rel: string) => JSON.parse(fs.readFileSync(path.join(coll, rel), "utf8"))
+  return { root, up, commit, store, coll, env, run, ok, json }
+}
+
+test("import, adapt, move, drop and toolbox edits on a collection", () => {
+  const { coll, commit, env, run, ok, json, store } = setup()
+
+  // import: a new plugin, then a second one whose skill the first links to.
+  assert.match(ok(["import", "up", "skills/tdd", "--into", "p1", "--as", "test-first"]),
+    new RegExp(`Created plugin p1 0\\.1\\.0: imported test-first from up at ${commit.slice(0, 7)}\\.\\nLinks to skills that are not imported \\(they stay as they are\\):\\n {2}test-first -> \\.\\./helper/\\n {2}test-first -> \\.\\./missing/\\nNo toolbox uses p1 yet`))
+  const p1 = json("plugins/p1/recipe.json")
+  assert.equal(p1.parts.length, 1)
+  assert.equal(p1.parts[0].to, "skills/test-first")
+  assert.match(p1.parts[0].input, /^git:[0-9a-f]{40}$/)
+  assert.match(p1.parts[0].output, /^t1:[0-9a-f]{64}$/)
+  assert.equal(json("plugins/p1/plugin.json").version, "0.1.0")
+
+  const second = ok(["import", "up", "skills/helper", "--into", "p2", "--description", "Second."])
+  assert.match(second, /Created plugin p2 0\.1\.0: imported helper/)
+  assert.match(second, /Links updated in: p1 0\.1\.1/, "p1's link to helper now resolves")
+  assert.equal(json("plugins/p2/plugin.json").description, "Second.")
+  assert.notEqual(json("plugins/p1/recipe.json").parts[0].output, p1.parts[0].output)
+
+  // Refusals: same skill again, a path that is no skill, an unknown source.
+  assert.match(run(["import", "up", "skills/helper", "--into", "p2"]).stderr, /p2 already has a skill helper.*already imported into p2/)
+  assert.match(run(["import", "up", "skills", "--into", "p3"]).stderr, /skills: not a skill folder \(no SKILL\.md\)/)
+  assert.match(run(["import", "nope", "x", "--into", "p3"]).stderr, /unknown source: nope/)
+  assert.ok(!fs.existsSync(path.join(coll, "plugins/p3")))
+
+  // adapt: a hand edit of the recipe is applied and recorded once.
+  const r2 = json("plugins/p2/recipe.json")
+  write(coll, { "plugins/p2/recipe.json": { ...r2, names: { prototype: "proto-x" }, descriptions: { helper: "Helps well." } } })
+  assert.equal(ok(["adapt", "p2"]), "helper: adjusted\np2 is now 0.1.1.\n")
+  assert.equal(ok(["adapt", "p2"]), "p2: nothing to adjust.\n")
+
+  // Toolboxes.
+  assert.equal(ok(["create", "both", "--plugins", "p1,p2", "--description", "Both."]), "Created toolboxes/both.json\n")
+  assert.deepEqual(json("toolboxes/both.json"), { name: "both", description: "Both.", plugins: ["p1", "p2"] })
+  assert.match(run(["create", "both", "--plugins", "p1"]).stderr, /toolbox both already exists/)
+  assert.match(run(["create", "x", "--plugins", "nope"]).stderr, /unknown plugin: nope/)
+  assert.match(ok(["add-plugin", "all", "p1"]), /^all: p1\nRun `tbx sync` in each project that uses all\./)
+  assert.match(run(["add-plugin", "all", "p1"]).stderr, /all already contains p1/)
+  assert.match(ok(["remove-plugin", "all", "p1"]), /^all: \n/)
+
+  // move: helper goes to a new plugin p3, p2 empties and is removed; toolboxes follow.
+  const moved = ok(["move", "p2", "helper", "--into", "p3"])
+  assert.match(moved, /p3 0\.1\.0 \(new\): moved in helper\.\np2 is empty and was removed\.\ntoolbox both: p1, p3\nLinks updated in: p1 0\.1\.2\n/)
+  assert.ok(!fs.existsSync(path.join(coll, "plugins/p2")))
+  assert.deepEqual(json("plugins/p3/recipe.json").descriptions, { helper: "Helps well." })
+  assert.deepEqual(json("plugins/p3/recipe.json").names, { prototype: "proto-x" })
+  assert.deepEqual(json("toolboxes/both.json").plugins, ["p1", "p3"])
+  const built = path.join(coll, "..", "built")
+  ok(["build", "--offline", "--out", built])
+  assert.match(fs.readFileSync(path.join(built, "p1/skills/test-first/SKILL.md"), "utf8"), /\.\.\/\.\.\/\.\.\/p3\/skills\/helper\/README\.md/, "links follow the move")
+
+  // drop: the link in p1 falls back to upstream's text and is reported.
+  const dropped = ok(["drop", "p3", "helper"])
+  assert.match(dropped, /p3 0\.1\.1: removed helper\.\nLinks updated in: p1 0\.1\.3/)
+  assert.match(dropped, /Still mentioned.*\n {2}p1\/skills\/test-first\/SKILL\.md -> helper/)
+  assert.deepEqual(json("plugins/p3/recipe.json"), { names: { prototype: "proto-x" }, parts: [] })
+  assert.match(ok(["list"]), /both\tp1, p3/)
+
+  // A legacy store is never written.
+  assert.match(tbx(["import", "up", "skills/tdd", "--into", "x", "--store", store], env).stderr, /is a legacy store; tbx changes collections only/)
+})
+
+test("recipe commands give the same plugin contents as the legacy CLI", { skip: legacySkip }, () => {
+  const { store, coll, env, ok, root } = setup()
+  const steps: Array<Array<string>> = [
+    ["import", "up", "skills/tdd", "--into", "p1", "--as", "test-first"],
+    ["import", "up", "skills/helper", "--into", "p2"],
+    ["adapt", "p2"],
+    ["move", "p2", "helper", "--into", "p3"]
+  ]
+  for (const step of steps) {
+    if (step[0] === "adapt") {
+      write(store, { "plugins/p2/adapt.json": { names: { prototype: "proto-x" }, descriptions: { helper: "Helps well." } } })
+      const rel = "plugins/p2/recipe.json"
+      const r = JSON.parse(fs.readFileSync(path.join(coll, rel), "utf8"))
+      write(coll, { [rel]: { ...r, names: { prototype: "proto-x" }, descriptions: { helper: "Helps well." } } })
+    }
+    const l = legacy(step, store, env)
+    assert.equal(l.status, 0, `legacy ${step.join(" ")}: ${l.stderr}`)
+    ok(step)
+  }
+  const out = path.join(root, "built")
+  ok(["build", "--offline", "--out", out])
+  const strip = (f: Record<string, string>) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "plugin.json"))
+  for (const p of ["p1", "p3"]) assert.deepEqual(strip(files(path.join(out, p))), strip(files(path.join(store, "plugins", p))), p)
+  assert.ok(!fs.existsSync(path.join(store, "plugins/p2")) && !fs.existsSync(path.join(coll, "plugins/p2")))
+})
