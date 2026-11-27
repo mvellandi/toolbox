@@ -232,3 +232,42 @@ test("from a collection: use builds what the cache lacks; the receipt names the 
   assert.ok(fs.existsSync(path.join(m.project, ".agents/plugins/p2/skills/helper/SKILL.md")))
   assert.equal(ok(tbx(["sync", "--project", m.project, "--store", coll], m.env), "sync"), 'Toolbox "box" up to date.\n')
 })
+
+test("report: missing names get advice and a log entry; friction goes to the collection", () => {
+  const s = store()
+  const m = machine("tbx-install-report-")
+  ok(tbx(["use", "design", "--project", m.project, "--store", s], m.env), "use")
+  const r = ok(tbx(["report", "--harness", "codex", "--missing", "circle,mcp__shapes_geometry__x,nope", "--project", m.project, "--store", s], m.env), "report")
+  assert.match(r, /^Recorded: codex( in t3)? is missing circle, mcp__shapes_geometry__x, nope\.\n- skill circle \(plugin shapes\): it lives in \.agents\/skills\/shapes\/ and \.claude\/skills\/shapes\/\..*\n- MCP server mcp__shapes_geometry__x: usual causes are folder trust, an outdated install\.\n- nope: not something this toolbox provides\.\nNext: run `tbx sync`/)
+  const log = fs.readFileSync(path.join(m.project, ".agents/toolbox-reports.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+  assert.deepEqual(log[0].missing, ["circle", "mcp__shapes_geometry__x", "nope"])
+  assert.match(ok(tbx(["report", "--harness", "gemini", "--missing", "circle", "--project", m.project, "--store", s], m.env), "gemini"), /tbx has no adapter for Gemini CLI/)
+  assert.equal(ok(tbx(["report", "--clear", "--project", m.project, "--store", s], m.env), "clear"), "Reports cleared.\n")
+  assert.ok(!fs.existsSync(path.join(m.project, ".agents/toolbox-reports.jsonl")))
+
+  assert.match(ok(tbx(["report", "--skill", "design:circle", "--note", "Picked for squares.", "--harness", "claude", "--store", s], m.env), "friction"), /Recorded friction with shapes\/circle in .*friction\.jsonl\./)
+  assert.match(ok(tbx(["report", "--skill", "circle", "--store", s], m.env), "list"), /^\d{4}-\d{2}-\d{2} {2}shapes\/circle {2}\(claude\)\n {4}Picked for squares\./)
+  assert.equal(ok(tbx(["report", "--skill", "square", "--store", s], m.env), "none"), "No friction logged for square.\n")
+})
+
+test("trust --stale lists entries of folders that are gone; --prune removes only those", () => {
+  const m = machine("tbx-install-prune-")
+  const gone = path.join(m.root, "gone"), here = m.project
+  write(m.home, {
+    ".claude.json": { projects: { [gone]: { hasTrustDialogAccepted: true }, [here]: { hasTrustDialogAccepted: true } }, other: 1 },
+    ".codex/config.toml": `model = "x"\n\n[projects.${JSON.stringify(gone)}]\ntrust_level = "trusted"\n\n[projects.${JSON.stringify(here)}]\ntrust_level = "trusted"\n`,
+    ".kimi-code/workspace-trust/wd_gone": JSON.stringify({ root: gone }),
+    ".kimi-code/workspace-trust/wd_here": JSON.stringify({ root: here })
+  })
+  const listed = ok(tbx(["trust", "--stale"], m.env), "stale")
+  assert.match(listed, /Claude Code \(~\/\.claude\.json\): 1\n {2}.*gone\nCodex \(~\/\.codex\/config\.toml\): 1\n {2}.*gone\nKimi Code \(workspace-trust\): 1\n {2}.*gone\n\n3 entries for folders that no longer exist\./)
+  ok(tbx(["trust", "--prune"], m.env), "prune")
+  const cj = JSON.parse(fs.readFileSync(path.join(m.home, ".claude.json"), "utf8"))
+  assert.deepEqual(Object.keys(cj.projects), [here])
+  assert.equal(cj.other, 1)
+  const codex = fs.readFileSync(path.join(m.home, ".codex/config.toml"), "utf8")
+  assert.ok(!codex.includes(gone) && codex.includes(here) && codex.startsWith('model = "x"'))
+  assert.deepEqual(fs.readdirSync(path.join(m.home, ".kimi-code/workspace-trust")), ["wd_here"])
+  assert.equal(ok(tbx(["trust", "--stale"], m.env), "again"), "No trust entries for missing folders.\n")
+  assert.match(tbx(["trust", "--project", m.project], m.env).stderr, /no \.agents\/toolbox\.json in .*; use --force to trust it anyway/)
+})

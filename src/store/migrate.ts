@@ -84,6 +84,8 @@ export const migrateStore = Effect.fnUntraced(function*(dir: string, name: strin
   const toolboxes = yield* copyDir("definitions", "toolboxes")
   const servers = yield* copyDir("servers", "servers")
   if (Option.isSome(yield* store.catalog)) files.push({ path: "CATALOG.md", mode: "file", data: yield* read("CATALOG.md") })
+  // Friction notes are curation records, like the catalog.
+  if (yield* fs.exists(path.join(store.root, "friction.jsonl"))) files.push({ path: "friction.jsonl", mode: "file", data: yield* read("friction.jsonl") })
 
   const cache = yield* cacheDir
   const withRecipe = new Set<string>()

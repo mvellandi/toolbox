@@ -10,7 +10,8 @@ import { Git } from "../acquisition/git.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
 import { ProjectMissing } from "../installation/errors.ts"
-import { applyOps, recover, RecoveryNeeded, inspectJournal } from "../installation/journal.ts"
+import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installation/journal.ts"
+import type { Op } from "../installation/journal.ts"
 import type { LegacyPin } from "../installation/legacy.ts"
 import { toolboxList } from "../installation/legacy.ts"
 import { mainCheckout, plan, PlanRefused, trustOps } from "../installation/plan.ts"
@@ -261,18 +262,96 @@ export const recoverCommand = Command.make(
   })
 ).pipe(Command.withDescription("Finish an interrupted run: undo its changes, or keep them"))
 
+/** Trust entries for folders that no longer exist (on a mounted volume they may only be unmounted). */
+const staleTrust = (env: Environment) => {
+  const gone = (dir: string) => !dir.startsWith("/Volumes/") && path.isAbsolute(dir) && !fs.existsSync(dir)
+  const out = { claude: [] as Array<string>, codex: [] as Array<string>, kimi: [] as Array<string>, kimiFiles: [] as Array<string> }
+  try {
+    out.claude = Object.keys((JSON.parse(fs.readFileSync(path.join(env.home, ".claude.json"), "utf8")) as { projects?: object }).projects ?? {}).filter(gone)
+  } catch { /* none */ }
+  try {
+    const t = fs.readFileSync(path.join(env.home, ".codex", "config.toml"), "utf8")
+    out.codex = [...t.matchAll(/^\[projects\."([^"]+)"\]/gm)].map((m) => m[1]!).filter(gone)
+  } catch { /* none */ }
+  try {
+    const dir = path.join(env.kimiHome, "workspace-trust")
+    for (const f of fs.readdirSync(dir)) {
+      try {
+        const root = (JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as { root?: string }).root
+        if (root && gone(root)) {
+          out.kimi.push(root)
+          out.kimiFiles.push(path.join(dir, f))
+        }
+      } catch { /* not a trust record */ }
+    }
+  } catch { /* none */ }
+  return out
+}
+
 export const trust = Command.make(
   "trust",
-  { project },
-  Effect.fn("trust")(function*({ project }) {
-    const { project: dir, state } = yield* prepare(project)
+  {
+    project,
+    force: Flag.Boolean("force").pipe(Flag.withDescription("Trust a folder without a pin too"), Flag.withDefault(false)),
+    stale: Flag.Boolean("stale").pipe(Flag.withDescription("List trust entries for folders that no longer exist"), Flag.withDefault(false)),
+    prune: Flag.Boolean("prune").pipe(Flag.withDescription("Remove trust entries for folders that no longer exist"), Flag.withDefault(false))
+  },
+  Effect.fn("trust")(function*({ project, force, stale, prune }) {
+    const env = yield* environment
+    if (stale || prune) {
+      const found = staleTrust(env)
+      const total = found.claude.length + found.codex.length + found.kimi.length
+      for (const [h, name] of [["claude", "Claude Code (~/.claude.json)"], ["codex", "Codex (~/.codex/config.toml)"], ["kimi", "Kimi Code (workspace-trust)"]] as const) {
+        if (!found[h].length) continue
+        yield* Console.log(`${name}: ${found[h].length}`)
+        for (const d of [...found[h]].sort()) yield* Console.log(`  ${d}`)
+      }
+      if (!total) {
+        yield* Console.log("No trust entries for missing folders.")
+        return
+      }
+      const entries = total === 1 ? "1 entry" : `${total} entries`
+      if (!prune) {
+        yield* Console.log(`\n${entries} for folders that no longer exist. Remove them with \`tbx trust --prune\`.`)
+        return
+      }
+      // The whole entry goes: the folder is gone, so its harness state is unused.
+      const ops: Array<Op> = []
+      if (found.claude.length) {
+        ops.push({ kind: "edit", path: path.join(env.home, ".claude.json"), label: "Claude Code trust pruned", edit: (cur) => {
+          if (cur === undefined) return cur
+          const cj = JSON.parse(cur) as { projects?: Record<string, unknown> }
+          for (const d of found.claude) delete cj.projects?.[d]
+          return JSON.stringify(cj, null, 2) + "\n"
+        } })
+      }
+      if (found.codex.length) {
+        ops.push({ kind: "edit", path: path.join(env.home, ".codex", "config.toml"), label: "Codex trust pruned", edit: (cur) => {
+          if (cur === undefined) return cur
+          const kept: Array<string> = []
+          let skipping = false
+          for (const line of cur.split("\n")) {
+            const header = line.match(/^\[(.+)\]\s*$/)
+            if (header) skipping = found.codex.some((d) => header[1] === `projects.${JSON.stringify(d)}`)
+            if (!skipping) kept.push(line)
+          }
+          return kept.join("\n").replace(/\n{3,}/g, "\n\n")
+        } })
+      }
+      for (const f of found.kimiFiles) ops.push({ kind: "put", path: f, content: { kind: "absent" }, label: "Kimi Code trust pruned" })
+      yield* applyOps(yield* stateDir, env.home, ops)
+      yield* Console.log(`\nRemoved ${entries}. A running Claude process may write ~/.claude.json again from memory; run \`tbx trust --stale\` later to check.`)
+      return
+    }
+    const { project: dir, state, files } = yield* prepare(project)
+    if (Option.isNone(files.pin) && !force) return yield* new PlanRefused({ reason: `no .agents/toolbox.json in ${dir}; use --force to trust it anyway` })
     const warnings: Array<string> = []
-    const ops = trustOps(yield* environment, [mainCheckout(dir), dir], warnings)
+    const ops = trustOps(env, [mainCheckout(dir), dir], warnings)
     for (const w of warnings) yield* Console.error(`warning: ${w}`)
     const applied = yield* applyOps(state, dir, ops)
-    yield* Console.log(applied.changed.length ? applied.changed.join("\n") : "Already trusted.")
+    yield* Console.log(applied.changed.length ? applied.changed.join("\n") : `Trust is already recorded for ${dir}.`)
   }, (effect) => effect.pipe(Effect.provide(Git.layer)))
-).pipe(Command.withDescription("Record workspace trust for this folder in Claude Code, Codex and Kimi Code"))
+).pipe(Command.withDescription("Record workspace trust for this folder in Claude Code, Codex and Kimi Code; --stale and --prune for entries of folders that are gone"))
 
 /**
  * Run by the post-checkout hook in a new worktree, before an agent starts: a multi-repo
