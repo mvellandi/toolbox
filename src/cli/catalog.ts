@@ -67,7 +67,6 @@ export const catalog = Command.make(
       [...new Set([...text.matchAll(/`([a-z0-9][a-z0-9-]*)`/g)].map((m) => m[1]!))]
         .flatMap((n) => skills.has(n) ? [`${n} (${skills.get(n)!.join(", ")})`] : plugins.has(n) ? [`plugin ${n}`] : [])
 
-    // Same fields, in the same order, as the legacy JSON.
     const rows: Array<CatalogEntry & { inStore?: StoreUse | Array<string>; storeLabel?: string }> = []
     for (const e of hits) {
       if (e.overlap) rows.push({ ...e, inStore: inStoreOf(e.text) })

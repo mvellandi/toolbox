@@ -1,6 +1,6 @@
 // Settling a collection after its recipes change: rebuild the plugins concerned, record each
 // part's new output, bump the version of every plugin whose contents changed, and cache the
-// builds. This replaces the legacy CLI's relink, adapt and version bump.
+// builds.
 import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { CliError } from "effect/cli"
 import { buildsDir } from "../acquisition/cache.ts"

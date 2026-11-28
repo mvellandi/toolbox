@@ -59,7 +59,7 @@ npm ci
 npm run check    # typecheck, bundle into dist/tbx.mjs, size budget, tests
 ```
 
-The CLI is bundled into one file, `dist/tbx.mjs`, with no runtime npm dependencies. It is a rewrite, in TypeScript with [Effect](https://effect.website), of a private tool that was in daily use. The tests run that bundle as a subprocess against throwaway projects. With `LEGACY_TOOLBOX` set to the legacy CLI, they also compare its output with the legacy tool's.
+The CLI is bundled into one file, `dist/tbx.mjs`, with no runtime npm dependencies. It is written in TypeScript with [Effect](https://effect.website). The tests run that bundle as a subprocess against throwaway projects and collections.
 
 ## License
 

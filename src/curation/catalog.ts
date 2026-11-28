@@ -1,5 +1,5 @@
 // CATALOG.md: the owner's review ledger. Markdown stays the format (decision of 2026-11-27);
-// the CLI reads a few fields with fixed patterns, as the legacy CLI does.
+// the CLI reads a few fields with fixed patterns.
 
 export interface CatalogEntry {
   readonly category: string | null

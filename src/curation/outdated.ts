@@ -3,11 +3,10 @@
 //   ready    a text-only change of a skill (or a newer commit that leaves it as it is), or a newer
 //            server version
 //   review   new code in a skill (a non-Markdown file), a license file, an upstream description that
-//            adapt.json replaces (or one that cannot be read from the cache), or an imported version
+//            the recipe replaces (or one that cannot be read from the cache), or an imported version
 //            that is no longer in the cache
-//   blocked  the store's copy has local edits
 //   kept     removed upstream; nothing to apply
-import { Clock, Effect, FileSystem, Option, Path } from "effect"
+import { Clock, Effect, Option } from "effect"
 import { loadAdapter } from "../acquisition/adapter.ts"
 import { cachedSource, readNpmCache } from "../acquisition/cache.ts"
 import type { NpmCache } from "../acquisition/cache.ts"
@@ -15,7 +14,6 @@ import { readFolder } from "../acquisition/folder.ts"
 import { changedPaths, fileAt, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
 import { inspect, pluginDescription, pluginParts } from "../packages/inspect.ts"
 import type { PluginRecipe } from "../store/recipe.ts"
-import { treeHash } from "../acquisition/tree-hash.ts"
 import type { UpstreamPart } from "../store/schema.ts"
 import { frontmatter } from "../store/frontmatter.ts"
 import { collectionRoot, Store } from "../store/store.ts"
@@ -26,7 +24,7 @@ const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
 const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".")
 const LICENSE_RE = /(^|\/)(LICEN[CS]E|COPYING|NOTICE)([.-][^/]*)?$/i
 
-export type Class = "ready" | "review" | "blocked" | "kept" | "current"
+export type Class = "ready" | "review" | "kept" | "current"
 
 export interface SkillRow {
   readonly kind: "skill"
@@ -36,9 +34,8 @@ export interface SkillRow {
   readonly commit: string
   readonly latest: string
   readonly upstream: "current" | "no-base" | "removed" | "unchanged" | "changed"
-  readonly local: "missing" | "unchanged" | "changed"
   readonly adaptStale?: ReadonlyArray<string>
-  /** adapt.json keys whose upstream description could not be read from the cache. */
+  /** Recipe keys (descriptions, summaries) whose upstream description could not be read from the cache. */
   readonly adaptUnreadable?: ReadonlyArray<string>
   readonly codeChanged?: ReadonlyArray<string>
   readonly licenseChanged?: ReadonlyArray<string>
@@ -54,7 +51,7 @@ export interface ServerRow {
   readonly latest: string | null
   readonly latestAgeDays: number | null
   readonly state: "unknown" | "current" | "newer"
-  /** A newer package version is new code: in a collection it needs review (decision of 2026-11-27); a legacy store keeps the legacy class. */
+  /** A newer package version is new code: it needs review (decision of 2026-11-27). */
   readonly class: "unknown" | "current" | "ready" | "review"
 }
 export interface CatalogRow {
@@ -128,18 +125,10 @@ const upstreamDescription = Effect.fnUntraced(function*(repo: string, part: Upst
 
 const partStatus = Effect.fnUntraced(function*(repo: string, head: string, plugin: string, part: UpstreamPart) {
   const store = yield* Store
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
   const upstream = yield* upstreamState(repo, part, head)
-  // A legacy store holds copies that may have been edited; a collection holds none (builds are made from recipes).
-  const dir = path.join(store.root, "plugins", plugin, part.local)
-  const exists = store.layout === "collection" || (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false)))
-  const local = !exists ? "missing" as const
-    : store.layout === "collection" || (yield* treeHash(dir).pipe(Effect.orElseSucceed(() => ""))) === part.hash ? "unchanged" as const
-    : "changed" as const
   const extra: { adaptStale?: Array<string>; adaptUnreadable?: Array<string>; codeChanged?: Array<string>; licenseChanged?: Array<string> } = {}
   if (upstream === "changed") {
-    // adapt.json replaces this skill's description or summary: a change of purpose upstream would stay hidden.
+    // The recipe replaces this skill's description or summary: a change of purpose upstream would stay hidden.
     const adapt = yield* store.adapt(plugin)
     const keys = (["descriptions", "shorts"] as const).filter((k) => adapt[k][basename(part.local)])
     if (keys.length) {
@@ -160,11 +149,10 @@ const partStatus = Effect.fnUntraced(function*(repo: string, head: string, plugi
   const cls: Class = upstream === "current" ? "current"
     : upstream === "removed" ? "kept"
     : upstream === "unchanged" ? "ready"
-    : local !== "unchanged" ? "blocked"
     : needsReview ? "review" : "ready"
   return {
     kind: "skill", plugin, part: part.local, source: part.source, commit: short(part.commit), latest: short(head),
-    upstream, local, ...extra, needsReview, class: cls
+    upstream, ...extra, needsReview, class: cls
   } satisfies SkillRow
 })
 
@@ -203,12 +191,12 @@ const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, h
 
 const PIN_RE = /^(@?[a-z0-9][\w.-]*(?:\/[\w.-]+)?)@(\d[\w.+-]*)$/i
 
-const serverStatus = (pin: { id: string; package: string; pinned: string }, cache: NpmCache, now: number, review: boolean): ServerRow => {
+const serverStatus = (pin: { id: string; package: string; pinned: string }, cache: NpmCache, now: number): ServerRow => {
   const c = cache[pin.package]
   const published = c?.published
   const latestAgeDays = published ? Math.floor((now - Date.parse(published)) / 86400000) : null
   const state = !c ? "unknown" : c.latest === pin.pinned ? "current" : "newer"
-  return { kind: "server", id: pin.id, package: pin.package, pinned: pin.pinned, latest: c?.latest ?? null, latestAgeDays, state, class: state === "newer" ? (review ? "review" : "ready") : state }
+  return { kind: "server", id: pin.id, package: pin.package, pinned: pin.pinned, latest: c?.latest ?? null, latestAgeDays, state, class: state === "newer" ? "review" : state }
 }
 
 /** Pinned npm packages of stdio servers (`<package>@<version>` arguments). */
@@ -268,7 +256,6 @@ const followRows = Effect.fnUntraced(function*(r: PluginRecipe, repo: string, he
 /** Downloads the files of followed plugin folders (both revisions), so that `outdated` can compare them offline. */
 export const prefetchFollowed = Effect.fnUntraced(function*() {
   const store = yield* Store
-  if (store.layout !== "collection") return
   const sources = yield* store.sources
   for (const r of yield* store.recipes) {
     const f = r.recipe.follows
@@ -296,11 +283,9 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
       if (r) rows.push(yield* partStatus(r.repo, r.head, plugin, part))
     }
   }
-  if (store.layout === "collection") {
-    for (const r of yield* store.recipes) {
-      const at2 = r.recipe.follows && at.get(r.recipe.follows.source)
-      if (at2) rows.push(...yield* followRows(r, at2.repo, at2.head))
-    }
+  for (const r of yield* store.recipes) {
+    const at2 = r.recipe.follows && at.get(r.recipe.follows.source)
+    if (at2) rows.push(...yield* followRows(r, at2.repo, at2.head))
   }
   const catalog = Option.getOrElse(yield* store.catalog, () => "")
   for (const id of Object.keys(sources)) {
@@ -309,7 +294,7 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
   }
   const cache = yield* readNpmCache
   const now = yield* Clock.currentTimeMillis
-  for (const pin of yield* serverPins) rows.push(serverStatus(pin, cache, now, store.layout === "collection"))
+  for (const pin of yield* serverPins) rows.push(serverStatus(pin, cache, now))
   for (const inst of yield* installers) {
     const latest = cache[inst.package]?.latest ?? null
     rows.push({ kind: "adapter", source: inst.source, package: inst.package, readVersion: inst.version, latest, state: !latest ? "unknown" : latest === inst.version ? "current" : "newer" })

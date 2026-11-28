@@ -28,7 +28,7 @@ export interface ExecOptions {
 }
 
 const LOCAL_TIMEOUT = Duration.seconds(60)
-/** Clone and fetch: same as the legacy CLI. */
+/** Clone and fetch. */
 export const NETWORK_TIMEOUT = Duration.minutes(5)
 
 export class Git extends Context.Service<Git, {

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { legacy, legacySkip, storeFiles, tbx, tree } from "./helpers.ts"
+import { storeFixture, tbx, tree } from "./helpers.ts"
 
 test("list: toolboxes with description sizes; plugins in no toolbox", () => {
-  const store = tree(storeFiles())
+  const { store } = storeFixture()
   const r = tbx(["list", "--store", store])
   assert.equal(r.status, 0, r.stderr)
   const lines = r.stdout.split("\n")
@@ -15,17 +15,17 @@ test("list: toolboxes with description sizes; plugins in no toolbox", () => {
   assert.match(r.stdout, /WARN {2}plugins in no toolbox: orphan\. .*`tbx add-plugin`/)
 })
 
-test("store location: --store, then TOOLBOX_STORE; a folder without definitions/ is no store", () => {
-  const store = tree(storeFiles())
-  assert.equal(tbx(["list"], { TOOLBOX_STORE: store }).status, 0)
+test("collection location: --store, then TOOLBOX_COLLECTION; a folder without toolbox-collection.json is none", () => {
+  const { store } = storeFixture()
+  assert.equal(tbx(["list"], { TOOLBOX_COLLECTION: store }).status, 0)
   const notStore = tree({ "x.txt": "x" })
   const r = tbx(["list", "--store", notStore])
   assert.equal(r.status, 1)
   assert.match(r.stderr + r.stdout, /no toolbox store found/)
 })
 
-test("skills --toolbox: summaries from adapt.json shorts or the first sentence; user-only skills marked", () => {
-  const store = tree(storeFiles())
+test("skills --toolbox: summaries from the recipe or the first sentence; user-only skills marked", () => {
+  const { store } = storeFixture()
   const c = JSON.parse(tbx(["skills", "--store", store, "--toolbox", "design", "--json"]).stdout)
   assert.deepEqual(c.toolboxes, ["design"])
   assert.deepEqual(c.plugins.map((p: { name: string }) => p.name), ["shapes", "words"])
@@ -44,7 +44,7 @@ test("skills --toolbox: summaries from adapt.json shorts or the first sentence; 
 })
 
 test("skills: from the project's pin, with project servers; errors for an unknown toolbox or no pin", () => {
-  const store = tree(storeFiles())
+  const { store } = storeFixture()
   const project = tree({ ".agents/toolbox.json": { toolboxes: ["writing", "design"], mcp: ["context"] } })
   const r = tbx(["skills", "--store", store, "--project", project])
   assert.equal(r.status, 0, r.stderr)
@@ -57,20 +57,4 @@ test("skills: from the project's pin, with project servers; errors for an unknow
   const noPin = tbx(["skills", "--store", store, "--project", tree({})])
   assert.equal(noPin.status, 1)
   assert.match(noPin.stderr + noPin.stdout, /no toolbox pin in /)
-})
-
-test("list and skills: same output as the legacy CLI", { skip: legacySkip }, () => {
-  const store = tree(storeFiles())
-  const project = tree({ ".agents/toolbox.json": { toolboxes: ["writing", "design"], mcp: ["context"] } })
-  const cases = [
-    ["list"],
-    ...["writing", "design", "empty", "design,writing"].flatMap((t) => [["skills", "--toolbox", t], ["skills", "--toolbox", t, "--json"]]),
-    ["skills", "--project", project],
-    ["skills", "--project", project, "--json"]
-  ]
-  for (const args of cases) {
-    const a = legacy(args, store), b = tbx([...args, "--store", store])
-    assert.equal(b.status, a.status, `${args.join(" ")}: exit code`)
-    assert.equal(b.stdout, a.stdout, `${args.join(" ")}: output`)
-  }
 })

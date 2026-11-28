@@ -30,14 +30,6 @@ export { NAME_RE }
 const enc = new TextEncoder()
 const LINK_RE = /(?<![\w./-])\.\.\/([a-z0-9][a-z0-9-]*)\//g
 
-/** The Store, which must be a collection: these commands do not write the legacy layout. */
-export const collectionStore = Effect.gen(function*() {
-  const store = yield* Store
-  if (store.layout !== "collection") {
-    return yield* refuse(`${store.root} is a legacy store; tbx changes collections only (\`tbx collection migrate\`). Use the legacy toolbox command for this store.`)
-  }
-  return store
-})
 
 const today = Clock.currentTimeMillis.pipe(Effect.map((ms) => new Date(ms).toISOString().slice(0, 10)))
 
@@ -101,7 +93,7 @@ export interface ImportArgs {
 }
 
 export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
-  const store = yield* collectionStore
+  const store = yield* Store
   if (!a.paths.length) return yield* refuse("usage: tbx import <source> <upstream-path>... --into <plugin> [--as <name>] [--description <text>]")
   if (!NAME_RE.test(a.into)) return yield* refuse(`invalid plugin name: ${a.into}`)
   if (Option.isSome(a.as) && a.paths.length > 1) return yield* refuse("--as renames one skill; import that path on its own")
@@ -204,7 +196,7 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
 
 /** Rebuilds a plugin after its recipe was edited by hand, and records the new outputs. */
 export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: boolean) {
-  const store = yield* collectionStore
+  const store = yield* Store
   const all = yield* store.recipes
   if (!all.some((r) => r.plugin === plugin)) {
     return yield* refuse((yield* store.pluginNames).includes(plugin) ? `${plugin} is authored (no recipe.json); nothing to adapt` : `unknown plugin: ${plugin}`)
@@ -217,7 +209,7 @@ export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: bo
 // ---------- move ----------
 
 export const moveSkills = Effect.fnUntraced(function*(from: string, skills: ReadonlyArray<string>, into: string, description: Option.Option<string>, fetch: boolean) {
-  const store = yield* collectionStore
+  const store = yield* Store
   if (!skills.length) return yield* refuse("usage: tbx move <plugin> <skill>... --into <plugin> [--description <text>]")
   if (from === into) return yield* refuse("source and target plugin are the same")
   if (!NAME_RE.test(into)) return yield* refuse(`invalid plugin name: ${into}`)
@@ -284,7 +276,7 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
 // ---------- drop ----------
 
 export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: ReadonlyArray<string>, fetch: boolean) {
-  const store = yield* collectionStore
+  const store = yield* Store
   if (!skills.length) return yield* refuse("usage: tbx drop <plugin> <skill>...")
   const all = yield* store.recipes
   const r = all.find((x) => x.plugin === plugin)
@@ -330,7 +322,7 @@ export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: Re
 // ---------- toolboxes ----------
 
 export const createToolbox = Effect.fnUntraced(function*(name: string, plugins: ReadonlyArray<string>, description: Option.Option<string>) {
-  const store = yield* collectionStore
+  const store = yield* Store
   if (!NAME_RE.test(name)) return yield* refuse("usage: tbx create <toolbox> --plugins <a,b> [--description <text>]")
   if (yield* store.hasToolbox(name)) return yield* refuse(`toolbox ${name} already exists`)
   if (!plugins.length) return yield* refuse("--plugins is required")
@@ -340,7 +332,7 @@ export const createToolbox = Effect.fnUntraced(function*(name: string, plugins: 
 })
 
 export const editToolbox = Effect.fnUntraced(function*(name: string, plugin: string, add: boolean) {
-  const store = yield* collectionStore
+  const store = yield* Store
   const def = yield* store.toolbox(name)
   if (add) {
     if (!(yield* store.pluginNames).includes(plugin)) return yield* refuse(`unknown plugin: ${plugin}`)

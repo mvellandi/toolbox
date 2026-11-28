@@ -8,7 +8,7 @@ import { approve } from "../acquisition/approvals.ts"
 import { listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
 import { catalogEntries } from "../curation/catalog.ts"
-import { collectionStore, EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
+import { EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
 import { discover } from "../packages/inspect.ts"
 import { applyWrites, json } from "../curation/settle.ts"
 import { withSchema } from "../store/schema.ts"
@@ -46,7 +46,7 @@ const add = Command.make(
     store
   },
   Effect.fn("source add")(function*({ id, url, api, license, branch }) {
-    const s = yield* collectionStore
+    const s = yield* Store
     if (Option.isSome(url) === Option.isSome(api)) return yield* refuse("usage: tbx source add <id> (--url <git-url> | --api <adapter>) [--license <terms>] [--branch <name>]")
     if (!NAME_RE.test(id)) return yield* refuse(`invalid source id: ${id}`)
     const sources = { ...(yield* s.sources) }

@@ -9,17 +9,16 @@ import type { Problem } from "../packages/problem.ts"
 import { error, fromSchemaError, under, warning } from "../packages/problem.ts"
 import { Recipe } from "../store/recipe.ts"
 import { ServerDefinition, SourcesFile, ToolboxDefinition } from "../store/schema.ts"
-import { COLLECTION_FILE, CollectionFile, collectionRoot } from "../store/store.ts"
+import { COLLECTION_FILE, CollectionFile, collectionRoot, Store } from "../store/store.ts"
 import { buildPlugins, cacheBuilds } from "./build.ts"
 import { catalogEntries } from "./catalog.ts"
 import { descriptionChars } from "./contents.ts"
-import { collectionStore } from "./edit.ts"
 
 /** Above this, a toolbox is too big to combine with another in one project (docs/sources.md, rule 4). */
 export const TOOLBOX_DESCRIPTION_TARGET = 7000
 
 export const checkCollection = Effect.fn("checkCollection")(function*() {
-  const store = yield* collectionStore
+  const store = yield* Store
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const problems: Array<Problem> = []

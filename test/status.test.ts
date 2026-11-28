@@ -1,6 +1,4 @@
 // Black-box tests: the bundled CLI runs as a subprocess against throwaway projects.
-// With LEGACY_TOOLBOX set to the legacy bin/toolbox.mjs, the same projects are also run
-// through it and the output must match (the legacy CLI is the oracle during the port).
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
@@ -9,12 +7,9 @@ import path from "node:path"
 import { test } from "node:test"
 
 const TBX = path.resolve(import.meta.dirname, "..", "dist", "tbx.mjs")
-const LEGACY = process.env.LEGACY_TOOLBOX
-
 const run = (bin: string, args: Array<string>) => {
   const r = spawnSync(process.execPath, [bin, ...args], { encoding: "utf8" })
-  // The command is now `tbx`; hints in messages name it.
-  return { status: r.status, stdout: r.stdout.replaceAll("`toolbox ", "`tbx "), stderr: r.stderr }
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 
 function project(files: Record<string, unknown>): string {
@@ -26,44 +21,36 @@ function project(files: Record<string, unknown>): string {
   return dir
 }
 
-const generated = (mcp: Partial<Record<"claude" | "codex" | "kimi", Array<string>>> = {}, skipped?: Array<string>) => ({
-  plugins: [".agents/plugins/p1"],
-  links: [".agents/skills/p1"],
-  createdFiles: [],
-  createdDirs: [".agents"],
-  mcp: { claude: [], codex: [], kimi: [], ...mcp },
-  ...(skipped && { skipped })
+const harness = (mcp: Partial<Record<"claude" | "codex" | "kimi", Array<string>>> = {}) => ({ claude: [], codex: [], kimi: [], ...mcp })
+const receipt = (r: { toolboxes: Array<string>; plugins: Array<unknown>; servers?: Record<string, unknown>; plugins_mcp?: object; project_mcp?: object; skipped?: Array<string> }) => ({
+  format: 1,
+  installedAt: "2026-11-27T10:00:00.000Z",
+  toolboxes: r.toolboxes,
+  plugins: r.plugins,
+  servers: r.servers ?? {},
+  owned: { paths: [".agents/plugins/p1", ".agents/skills/p1"], createdFiles: [], createdDirs: [".agents"], mcp: { plugins: harness(r.plugins_mcp), project: harness(r.project_mcp) } },
+  skipped: r.skipped ?? []
 })
 
 const fixtures = {
   empty: {},
   single: {
     ".agents/toolbox.json": { toolbox: "box" },
-    ".agents/toolbox.lock.json": {
-      toolbox: "box",
-      installedAt: "2026-11-27T10:00:00.000Z",
-      store: "/somewhere/store",
-      plugins: [{ name: "p1", version: "0.1.0", skills: ["alpha", "beta"], mcpServers: [] }],
-      generated: generated()
-    }
+    ".agents/toolbox.receipt.json": receipt({ toolboxes: ["box"], plugins: [{ name: "p1", version: "0.1.0", skills: ["alpha", "beta"], servers: [] }] })
   },
   several: {
     ".agents/toolbox.json": { toolboxes: ["one", "two"], mcp: ["context7", "chrome"] },
-    ".agents/toolbox.lock.json": {
+    ".agents/toolbox.receipt.json": receipt({
       toolboxes: ["one"],
-      installedAt: "2026-11-27T10:00:00.000Z",
       plugins: [
-        { name: "p1", version: "0.1.0", skills: ["alpha"], mcpServers: [] },
-        { name: "demo-tools", version: "0.2.0", skills: ["word-count"], mcpServers: ["info"] }
+        { name: "p1", version: "0.1.0", skills: ["alpha"], servers: [] },
+        { name: "demo-tools", version: "0.2.0", skills: ["word-count"], servers: ["info"] }
       ],
-      generated: generated({ claude: ["demo-tools-info"], codex: [], kimi: ["demo-tools-info"] }, ["codex demo-tools-info: exists at user level"])
-    },
-    ".agents/toolbox-mcp.lock.json": {
-      installedAt: "2026-11-27T10:00:00.000Z",
-      servers: { context7: { name: "context7" }, chrome: { name: "chrome" } },
-      pending: { context7: ["CONTEXT7_API_KEY"] },
-      generated: generated({ claude: ["chrome"], codex: ["chrome"], kimi: [] }, ["kimi chrome: no http transport"])
-    }
+      servers: { context7: { pending: ["CONTEXT7_API_KEY"] }, chrome: {} },
+      plugins_mcp: { claude: ["demo-tools-info"], kimi: ["demo-tools-info"] },
+      project_mcp: { claude: ["chrome"], codex: ["chrome"] },
+      skipped: ["codex demo-tools-info: exists at user level", "kimi chrome: no http transport"]
+    })
   }
 }
 
@@ -113,30 +100,19 @@ test("status: several toolboxes, plugin and project MCP servers, skipped and pen
   assert.deepEqual(data.projectServers, [{ id: "context7", pending: ["CONTEXT7_API_KEY"] }, { id: "chrome", pending: null }])
 })
 
-test("status: a malformed lock is an error that names the file, not an empty state", () => {
-  const dir = project({ ".agents/toolbox.lock.json": "{ not json" })
+test("status: a malformed receipt is an error that names the file, not an empty state", () => {
+  const dir = project({ ".agents/toolbox.receipt.json": "{ not json" })
   const r = run(TBX, ["status", "--project", dir])
   assert.equal(r.status, 1)
-  assert.match(r.stdout + r.stderr, /\.agents\/toolbox\.lock\.json: /)
-  const shape = project({ ".agents/toolbox.lock.json": { toolbox: "box" } })
-  assert.match(run(TBX, ["status", "--project", shape]).stderr + run(TBX, ["status", "--project", shape]).stdout, /\.agents\/toolbox\.lock\.json: .*installedAt/s)
+  assert.match(r.stdout + r.stderr, /\.agents\/toolbox\.receipt\.json: /)
+  const shape = project({ ".agents/toolbox.receipt.json": { format: 1, toolboxes: ["box"] } })
+  assert.match(run(TBX, ["status", "--project", shape]).stderr + run(TBX, ["status", "--project", shape]).stdout, /\.agents\/toolbox\.receipt\.json: .*installedAt/s)
 })
 
 test("status: a missing project folder is an error", () => {
   const r = run(TBX, ["status", "--project", path.join(os.tmpdir(), "tbx-no-such-folder")])
   assert.equal(r.status, 1)
   assert.match(r.stdout + r.stderr, /project directory does not exist/)
-})
-
-test("status: same output as the legacy CLI", { skip: !LEGACY && "set LEGACY_TOOLBOX to the legacy bin/toolbox.mjs" }, () => {
-  for (const [name, files] of Object.entries(fixtures)) {
-    const dir = project(files)
-    for (const args of [["status", "--project", dir], ["status", "--project", dir, "--json"]]) {
-      const a = run(LEGACY!, args), b = run(TBX, args)
-      assert.equal(b.status, a.status, `${name} ${args.join(" ")}: exit code`)
-      assert.equal(b.stdout, a.stdout, `${name} ${args.join(" ")}: output`)
-    }
-  }
 })
 
 test("the bundle runs on its own, without node_modules", () => {

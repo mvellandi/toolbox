@@ -1,6 +1,6 @@
-// The adjustments a recipe makes to an upstream folder, as pure functions on text. Each one
-// reproduces the legacy CLI exactly (its setSkillName, setDescription and adaptPart), so that
-// a build from a recipe gives the same bytes as the plugin copies in a legacy store.
+// The adjustments a recipe makes to an upstream folder, as pure functions on text: skill
+// renames, replaced descriptions, and links to sibling skills. A build depends on their exact
+// bytes (recorded outputs), so change them only with a test.
 import type { Placement } from "../store/recipe.ts"
 
 export interface MarkdownContext {

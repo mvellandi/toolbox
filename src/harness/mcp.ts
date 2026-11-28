@@ -1,4 +1,4 @@
-// MCP servers for each harness (ported from the legacy CLI; facts in docs/harnesses.md of the
+// MCP servers for each harness (facts in docs/harnesses.md of the
 // owner's store). A concrete server is { type: "stdio", command, args, env?, cwd? } or
 // { type: "http" | "sse", url, headers? }. Env and header values are literals or ${env:NAME}
 // references. Each adapter translates one server for its harness, or says why it cannot.
@@ -133,7 +133,7 @@ export const TOML_MARKERS: Record<Owner, { readonly begin: string; readonly end:
   project: { begin: "# BEGIN toolbox project MCP (do not edit)", end: "# END toolbox project MCP" }
 }
 
-/** The text without the owner's managed block (trimmed, as the legacy CLI leaves it). */
+/** The text without the owner's managed block (trimmed). */
 export const removeTomlBlock = (text: string, owner: Owner) => {
   const { begin, end } = TOML_MARKERS[owner]
   const start = text.indexOf(begin)

@@ -50,8 +50,7 @@ export const build = Command.make(
     for (const name of plugins) {
       if (!all.some((r) => r.plugin === name)) {
         const exists = (yield* s.pluginNames).includes(name)
-        const why = s.layout === "collection" ? "it has no recipe.json" : "it has no upstream.json"
-        return yield* new UnknownPlugin({ name, reason: exists ? `authored, not built from a recipe (${why})` : "no such plugin" })
+        return yield* new UnknownPlugin({ name, reason: exists ? "authored, not built from a recipe (it has no recipe.json)" : "no such plugin" })
       }
     }
     const targets = plugins.length ? all.filter((r) => plugins.includes(r.plugin)) : all

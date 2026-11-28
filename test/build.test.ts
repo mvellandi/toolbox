@@ -1,25 +1,23 @@
-// `build`: plugins from recipes (here, a legacy store's upstream.json and adapt.json), read
-// from a real git source cache. With LEGACY_TOOLBOX, the legacy CLI imports the skills first and
-// the build must reproduce its plugin folders byte for byte.
+// `build`: plugins from recipes, read from a real git source cache.
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { files, git, PLUGIN_SCHEMA, storeBase, upstreamRepo, write } from "./fixtures.ts"
-import { legacy, legacySkip, tbx, tmpDir } from "./helpers.ts"
+import { collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./fixtures.ts"
+import { tbx, tmpDir } from "./helpers.ts"
 
 test("build applies the recipe: rename, links, names, description, modes", () => {
   const root = tmpDir("tbx-build-")
   const { up, commit } = upstreamRepo(root)
   const store = path.join(root, "store"), home = path.join(root, "home"), out = path.join(root, "out")
-  storeBase(store, up)
-  const part = (p: string, local: string) => ({ source: "up", path: p, commit, local, importedAt: "2026-11-27", hash: "0000000000000000" })
+  collectionBase(store, up, ["p1", "p2"])
+  // A recorded output that differs from the build: the part is reported as adjusted.
+  const part = (p: string, to: string) => ({ source: "up", path: p, to, revision: commit, output: "t1:0", importedAt: "2026-11-27" })
   write(store, {
     "plugins/p1/plugin.json": { $schema: PLUGIN_SCHEMA, name: "p1", version: "0.1.0" },
-    "plugins/p1/upstream.json": { parts: [part("skills/tdd", "skills/test-first")] },
+    "plugins/p1/recipe.json": { parts: [part("skills/tdd", "skills/test-first")] },
     "plugins/p2/plugin.json": { $schema: PLUGIN_SCHEMA, name: "p2", version: "0.1.0" },
-    "plugins/p2/upstream.json": { parts: [part("skills/helper", "skills/helper")] },
-    "plugins/p2/adapt.json": { names: { prototype: "proto-x" }, descriptions: { helper: "Helps \"well\"." } }
+    "plugins/p2/recipe.json": { parts: [part("skills/helper", "skills/helper")], names: { prototype: "proto-x" }, descriptions: { helper: "Helps \"well\"." } }
   })
   const env = { HOME: home, XDG_CACHE_HOME: path.join(home, "xdg") }
   // No cache yet: build clones the source.
@@ -52,11 +50,10 @@ test("build fetches missing blobs of a blobless cache, and never offline", () =>
   const root = tmpDir("tbx-build-blobless-")
   const { up, commit } = upstreamRepo(root)
   const store = path.join(root, "store"), home = path.join(root, "home")
-  storeBase(store, up)
+  collectionBase(store, up, ["p2"])
   write(store, {
-    "definitions/all.json": { name: "all", plugins: ["p2"] },
     "plugins/p2/plugin.json": { $schema: PLUGIN_SCHEMA, name: "p2" },
-    "plugins/p2/upstream.json": { parts: [{ source: "up", path: "skills/helper", commit, local: "skills/helper", hash: "0000000000000000" }] }
+    "plugins/p2/recipe.json": { parts: [{ source: "up", path: "skills/helper", to: "skills/helper", revision: commit, output: "t1:0" }] }
   })
   const cache = path.join(home, ".cache", "toolbox-sources")
   fs.mkdirSync(cache, { recursive: true })
@@ -73,27 +70,8 @@ test("build fetches missing blobs of a blobless cache, and never offline", () =>
   assert.match(online.stdout, /p2: 1 adjusted/)
 
   // A revision that exists nowhere is blocked, after one fetch of the branches.
-  write(store, { "plugins/p2/upstream.json": { parts: [{ source: "up", path: "skills/helper", commit: "f".repeat(40), local: "skills/helper", hash: "0000000000000000" }] } })
+  write(store, { "plugins/p2/recipe.json": { parts: [{ source: "up", path: "skills/helper", to: "skills/helper", revision: "f".repeat(40) }] } })
   const gone = tbx(["build", "--store", store], env)
   assert.equal(gone.status, 1)
   assert.match(gone.stdout, /blocked  skills\/helper \(up\): commit fffffff is not in the cache or upstream/)
-})
-
-test("build reproduces the legacy import byte for byte", { skip: legacySkip }, () => {
-  const root = tmpDir("tbx-build-parity-")
-  const { up } = upstreamRepo(root)
-  const store = path.join(root, "store"), home = path.join(root, "home"), out = path.join(root, "out")
-  storeBase(store, up)
-  const env = { HOME: home, XDG_CACHE_HOME: path.join(home, "xdg") }
-  for (const args of [["import", "up", "skills/tdd", "--into", "p1", "--as", "test-first"], ["import", "up", "skills/helper", "--into", "p2"]]) {
-    const r = legacy(args, store, env)
-    assert.equal(r.status, 0, r.stderr)
-  }
-  write(store, { "plugins/p2/adapt.json": { names: { prototype: "proto-x" }, descriptions: { helper: "Helps \"well\"." } } })
-  assert.equal(legacy(["adapt", "p2"], store, env).status, 0)
-
-  const r = tbx(["build", "--store", store, "--out", out, "--offline"], env)
-  assert.equal(r.status, 0, r.stderr)
-  assert.equal(r.stdout.split("\n").filter((l) => l.startsWith("  ")).join("\n"), "", "every part exact")
-  for (const p of ["p1", "p2"]) assert.deepEqual(files(path.join(out, p)), files(path.join(store, "plugins", p)))
 })

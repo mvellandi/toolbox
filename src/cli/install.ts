@@ -12,13 +12,13 @@ import { errors, render } from "../packages/problem.ts"
 import { ProjectMissing } from "../installation/errors.ts"
 import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installation/journal.ts"
 import type { Op } from "../installation/journal.ts"
-import type { LegacyPin } from "../installation/legacy.ts"
-import { toolboxList } from "../installation/legacy.ts"
+import type { Pin } from "../installation/pin.ts"
+import { toolboxList } from "../installation/pin.ts"
 import { mainCheckout, plan, PlanRefused, trustOps } from "../installation/plan.ts"
 import type { Environment, Want } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import type { Receipt } from "../installation/receipt.ts"
-import { emptyHarness, fromLegacy } from "../installation/receipt.ts"
+import { emptyHarness } from "../installation/receipt.ts"
 import { statusLines } from "../installation/status.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
@@ -54,19 +54,13 @@ const prepare = Effect.fnUntraced(function*(projectArg: string) {
   if (r.state === "finished") yield* Console.log("An interrupted tbx run had finished its changes; its journal is closed.")
   if (r.state === "undone") yield* Console.log(`An interrupted tbx run was undone.${r.kept.length ? ` Kept, because they changed since: ${r.kept.join(", ")}` : ""}`)
   const files = yield* readProjectFiles(project)
-  const current = Option.isSome(files.receipt)
-    ? files.receipt.value
-    : Option.isSome(files.lock) || Option.isSome(files.mcpLock)
-    ? fromLegacy(Option.getOrUndefined(files.lock), Option.getOrUndefined(files.mcpLock))
-    : emptyReceipt
-  const legacyLocks = Option.isSome(files.lock) || Option.isSome(files.mcpLock)
-  return { project, state, files, current, legacyLocks }
+  const current = Option.getOrElse(files.receipt, () => emptyReceipt)
+  return { project, state, files, current }
 })
 
-/** Builds the plugins of these toolboxes that the cache lacks (a collection only). */
+/** Builds the plugins of these toolboxes that the cache lacks. */
 const buildMissing = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string>, fetch: boolean) {
   const s = yield* Store
-  if (s.layout !== "collection") return
   const names = new Set<string>()
   for (const t of toolboxes) if (yield* s.hasToolbox(t)) for (const p of (yield* s.toolbox(t)).plugins) names.add(p)
   const missing: Array<string> = []
@@ -89,7 +83,7 @@ const buildMissing = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string
   yield* Console.log(`Built ${builds.map((b) => b.plugin).join(", ")}.`)
 })
 
-const pinFor = (toolboxes: ReadonlyArray<string>, mcp: ReadonlyArray<string>, old: Option.Option<LegacyPin>): LegacyPin | undefined => {
+const pinFor = (toolboxes: ReadonlyArray<string>, mcp: ReadonlyArray<string>, old: Option.Option<Pin>): Pin | undefined => {
   const agentsMd = Option.getOrUndefined(old)?.agentsMd
   const tb = toolboxes.length === 1 ? { toolbox: toolboxes[0]! } : toolboxes.length ? { toolboxes: [...toolboxes] } : {}
   const pin = { ...tb, ...(mcp.length && { mcp: [...mcp] }), ...(agentsMd === false && { agentsMd }) }
@@ -97,7 +91,7 @@ const pinFor = (toolboxes: ReadonlyArray<string>, mcp: ReadonlyArray<string>, ol
 }
 
 /** Plans and applies one change to a project; prints what happened. */
-const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Option.Option<LegacyPin>, current: Receipt) => Want, o: {
+const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Option.Option<Pin>, current: Receipt) => Want, o: {
   readonly force: boolean
   readonly trust: boolean
   readonly fetch: boolean
@@ -105,11 +99,11 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
   readonly upToDate: (want: Want) => string
   readonly done: (want: Want) => string
 }) {
-  const { project, state, files, current, legacyLocks } = yield* prepare(projectArg)
+  const { project, state, files, current } = yield* prepare(projectArg)
   const want = wantOf(files.pin, current)
   yield* buildMissing(want.toolboxes, o.fetch)
   const env = yield* environment
-  const p = yield* plan(project, want, { env, current, legacyLocks, agentsMd: o.agentsMd, trust: o.trust, force: o.force })
+  const p = yield* plan(project, want, { env, current, agentsMd: o.agentsMd, trust: o.trust, force: o.force })
   for (const w of p.warnings) yield* Console.error(`warning: ${w}`)
   if (!p.changed) {
     yield* Console.log(o.upToDate(want))
@@ -121,7 +115,6 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
     if (/^(Claude Code|Codex|Kimi Code): trusted /.test(label)) yield* Console.log(label)
     if (label === "AGENTS.md section") yield* Console.log(want.pin ? "AGENTS.md: updated the toolbox section; commit it with the pin." : "AGENTS.md: removed the toolbox section.")
     if (label.startsWith("post-checkout hook")) yield* Console.log(`Git: ${label}.`)
-    if (label.startsWith("legacy lock")) yield* Console.log(label.replace("legacy lock", "Moved to the receipt:"))
   }
   const after = yield* readProjectFiles(project)
   for (const line of statusLines(after)) yield* Console.log(line)
@@ -148,7 +141,7 @@ const syncWith = (projectArg: string, o: { force: boolean; trust: boolean; fetch
     yield* prepare(projectArg)
     const dir = path.resolve(projectArg)
     const pinFile = path.join(dir, ".agents/toolbox.json")
-    if (!fs.existsSync(pinFile) && !fs.existsSync(path.join(dir, ".agents/toolbox.receipt.json")) && !fs.existsSync(path.join(dir, ".agents/toolbox.lock.json"))) {
+    if (!fs.existsSync(pinFile) && !fs.existsSync(path.join(dir, ".agents/toolbox.receipt.json"))) {
       yield* Console.log(`No .agents/toolbox.json in ${dir}; nothing to sync.`)
       return
     }

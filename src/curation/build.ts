@@ -6,7 +6,7 @@ import { CliError } from "effect/cli"
 import { loadAdapter } from "../acquisition/adapter.ts"
 import { buildsDir, cacheDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
-import { digest, legacyDigest, readFolder, under, writeFolder } from "../acquisition/folder.ts"
+import { digest, readFolder, under, writeFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
@@ -53,7 +53,7 @@ export interface BuildOptions {
   readonly all: ReadonlyArray<PluginRecipe>
   /** Download what the cache lacks (blobs, newer branches, a missing clone, a vendor's current content). */
   readonly fetch: boolean
-  /** The collection, for its own vendor adapters (None for a legacy store). */
+  /** The collection, for its own vendor adapters. */
   readonly collectionRoot: Option.Option<string>
 }
 
@@ -178,7 +178,7 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
       description: recipe.descriptions?.[local]
     })
     if (typeof adjusted === "string") return { report: report("blocked", { reason: adjusted, input }) }
-    const output = part.output?.startsWith("t0:") ? legacyDigest(adjusted) : digest(adjusted)
+    const output = digest(adjusted)
     const state: PartState = part.input !== undefined && part.input !== input ? "drifted" : part.output !== undefined && part.output !== output ? "adjusted" : "exact"
     return { report: report(state, { input, output }), folder: adjusted }
   })

@@ -1,5 +1,5 @@
 // Texts tbx generates in a project: the manifest (.agents/toolbox.md), the AGENTS.md section,
-// the git exclude block and the post-checkout hook. Pure functions; wording from the legacy CLI.
+// the git exclude block and the post-checkout hook. Pure functions.
 import type { Contents } from "../curation/contents.ts"
 
 export const MANIFEST = ".agents/toolbox.md"
@@ -68,7 +68,7 @@ export const withAgentsSection = (text: string | undefined, toolboxes: ReadonlyA
 }
 
 /** Patterns tbx always hides from git in a project, beside the paths it owns. */
-export const FIXED_EXCLUDES = [`/${RECEIPT}`, "/.agents/toolbox.lock.json", "/.agents/toolbox-mcp.lock.json", `/${REPORTS}`, `/${REPORTS_FALLBACK}`, `/${MANIFEST}`, "/.agents/plugin-data/", `/${STAGING}/`]
+export const FIXED_EXCLUDES = [`/${RECEIPT}`, `/${REPORTS}`, `/${REPORTS_FALLBACK}`, `/${MANIFEST}`, "/.agents/plugin-data/", `/${STAGING}/`]
 
 /** The exclude file with the managed block holding the old and the new patterns (only added, never removed). */
 export const withExcludes = (text: string | undefined, patterns: ReadonlyArray<string>) => {

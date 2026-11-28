@@ -1,5 +1,5 @@
 // Commands that change a collection: recipes (import, adapt, move, drop) and toolboxes
-// (create, add-plugin, remove-plugin). They refuse a legacy store.
+// (create, add-plugin, remove-plugin).
 import { Console, Effect } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"

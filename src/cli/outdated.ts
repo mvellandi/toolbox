@@ -2,10 +2,9 @@ import { Console, Effect } from "effect"
 import { Command } from "effect/cli"
 import type { AddedRow, CatalogRow, FollowRow, ManifestRow, Row, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { outdatedRows } from "../curation/outdated.ts"
-import { Store } from "../store/store.ts"
 import { json, store, withCollection } from "./shared.ts"
 
-const CLASS_WORD: Record<string, string> = { ready: "ready", review: "needs review", blocked: "blocked", kept: "kept", current: "up to date" }
+const CLASS_WORD: Record<string, string> = { ready: "ready", review: "needs review", kept: "kept", current: "up to date" }
 const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
 
 const nameList = (dirs: ReadonlyArray<string>, max = 6) => {
@@ -13,13 +12,12 @@ const nameList = (dirs: ReadonlyArray<string>, max = 6) => {
   return names.length > max ? `${names.slice(0, max).join(", ")} and ${names.length - max} more` : names.join(", ")
 }
 
-export const skillNotes = (r: SkillRow, layout: "legacy" | "collection" = "collection") => {
-  const adjustments = layout === "legacy" ? `plugins/${r.plugin}/adapt.json` : `the recipe of ${r.plugin}`
+export const skillNotes = (r: SkillRow) => {
+  const adjustments = `the recipe of ${r.plugin}`
   const notes: Array<string> = []
-  if (r.upstream === "unchanged") notes.push(`newer commit, this ${layout === "legacy" || r.part.startsWith("skills/") ? "skill" : "part"} unchanged`)
+  if (r.upstream === "unchanged") notes.push(`newer commit, this ${r.part.startsWith("skills/") ? "skill" : "part"} unchanged`)
   if (r.upstream === "removed") notes.push("removed upstream; kept as it is (`tbx drop` if wanted)")
   if (r.upstream === "no-base") notes.push("imported version not in the cache; contents are compared")
-  if (r.local !== "unchanged" && r.upstream !== "current") notes.push(`local copy ${r.local} (--force replaces it)`)
   if (r.codeChanged) notes.push(`files other than Markdown changed: ${r.codeChanged.join(", ")}`)
   if (r.licenseChanged) notes.push(`license file changed: ${r.licenseChanged.join(", ")}`)
   if (r.adaptStale) notes.push(`description changed upstream: check ${r.adaptStale.join(" and ")} in ${adjustments}`)
@@ -51,13 +49,13 @@ const catalogNote = (r: CatalogRow) => {
   return `${notes.join("; ")}; re-read what matters, then move the entry's reviewed commit`
 }
 
-const printRows = (rows: ReadonlyArray<Row>, layout: "legacy" | "collection") =>
+const printRows = (rows: ReadonlyArray<Row>) =>
   Effect.gen(function*() {
     const of = <K extends Row["kind"]>(k: K) => rows.filter((r): r is Extract<Row, { kind: K }> => r.kind === k)
     const skills = of("skill")
     if (!skills.length) yield* Console.log("No imported parts.")
     for (const r of skills) {
-      yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/${r.part}\t${r.source} ${r.commit}${r.upstream === "current" ? "" : `..${r.latest}`}\t${skillNotes(r, layout).join("; ")}`)
+      yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/${r.part}\t${r.source} ${r.commit}${r.upstream === "current" ? "" : `..${r.latest}`}\t${skillNotes(r).join("; ")}`)
     }
     for (const r of of("added")) yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/${r.to}\t${r.source} ${r.latest}\t${addedNote(r)}`)
     for (const r of of("manifest")) yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/plugin.json\t${r.source} ${r.revision}..${r.latest}\t${manifestNote(r)}`)
@@ -75,11 +73,11 @@ const printRows = (rows: ReadonlyArray<Row>, layout: "legacy" | "collection") =>
     }
   })
 
-export const summary = (rows: ReadonlyArray<Row>, layout: "legacy" | "collection" = "collection") => {
+export const summary = (rows: ReadonlyArray<Row>) => {
   const count = (c: string) => rows.filter((r) => (r.kind === "skill" || r.kind === "server" || r.kind === "added" || r.kind === "manifest") && r.class === c).length
-  const parts = ([[count("ready"), "ready"], [count("review"), count("review") === 1 ? "needs review" : "need review"], [count("blocked"), "blocked by local edits"]] as const).filter(([n]) => n)
+  const parts = ([[count("ready"), "ready"], [count("review"), count("review") === 1 ? "needs review" : "need review"]] as const).filter(([n]) => n)
   const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length
-  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. Details: \`tbx outdated\`; apply: \`tbx upgrade\`.` : `The ${layout === "legacy" ? "store" : "collection"} is up to date with upstream.`]
+  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. Details: \`tbx outdated\`; apply: \`tbx upgrade\`.` : "The collection is up to date with upstream."]
   if (stale) out.push(`Catalog: ${stale} ${stale === 1 ? "entry is" : "entries are"} older than upstream (the monthly pass re-reads them; docs/sources.md, "Reviews").`)
   const adapters = rows.filter((r) => r.kind === "adapter" && r.state === "newer")
   if (adapters.length) out.push(`Vendor installers changed: ${adapters.map((r) => (r as { package: string }).package).join(", ")}; re-read them and update the adapters.`)
@@ -95,8 +93,7 @@ export const outdated = Command.make(
       yield* Console.log(JSON.stringify(rows, null, 2))
       return
     }
-    const layout = (yield* Store).layout
-    yield* printRows(rows, layout)
-    yield* Console.log(`\n${summary(rows, layout)}`)
+    yield* printRows(rows)
+    yield* Console.log(`\n${summary(rows)}`)
   }, withCollection)
 ).pipe(Command.withDescription("What changed upstream since each import, from the source cache (no network)"))

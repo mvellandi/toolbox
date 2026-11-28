@@ -1,5 +1,5 @@
 // Vendor tokens in the system's credential store: the macOS Keychain (`security`, service
-// "toolbox-<source id>", as the legacy CLI) or the Secret Service on Linux (`secret-tool`).
+// "toolbox-<source id>") or the Secret Service on Linux (`secret-tool`).
 // A token goes to and from these tools on standard input and output, never as an argument,
 // and is never written to a file or the output.
 import { Context, Duration, Effect, Layer, Option, Schema, Stream } from "effect"

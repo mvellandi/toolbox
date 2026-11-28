@@ -1,5 +1,5 @@
-// Files of a store in the legacy layout (the private store's plugins/, definitions/, servers/
-// and sources.json). Decoded tolerantly: fields the CLI does not read are ignored.
+// Files of a collection: toolboxes/, plugins/, servers/ and sources.json, with their `$schema`
+// URLs. Decoded tolerantly: fields the CLI does not read are ignored (`tbx check` is strict).
 import { Schema } from "effect"
 
 /** Where the JSON Schemas of collection files are published (generated from these schemas: `npm run schemas`). */
@@ -15,7 +15,7 @@ const SchemaRef = Schema.optionalKey(Schema.String).annotate({ description: "The
 
 const Names = Schema.Array(Schema.String)
 
-/** `definitions/<name>.json`: a toolbox, a named list of plugins. */
+/** `toolboxes/<name>.json`: a toolbox, a named list of plugins. */
 export const ToolboxDefinition = Schema.Struct({
   $schema: SchemaRef,
   name: Schema.String.annotate({ description: "The toolbox's name, as projects pin it: the file name without .json" }),
@@ -38,26 +38,20 @@ export const PluginMcp = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))
 })
 
-/** `plugins/<name>/upstream.json`: where each imported part came from. */
-export const UpstreamPart = Schema.Struct({
-  source: Schema.String,
-  path: Schema.String,
-  commit: Schema.String,
-  local: Schema.String,
-  importedAt: Schema.optionalKey(Schema.String),
-  hash: Schema.String
-})
-export type UpstreamPart = typeof UpstreamPart.Type
-export const Upstream = Schema.Struct({ parts: Schema.Array(UpstreamPart) })
-export type Upstream = typeof Upstream.Type
+/** A recipe part as `outdated`, the catalog and toolbox contents read it (`recipeUpstream`). */
+export interface UpstreamPart {
+  readonly source: string
+  readonly path: string
+  readonly commit: string
+  /** Where it is in the plugin (the recipe's `to`). */
+  readonly local: string
+  readonly importedAt?: string
+}
+export interface Upstream {
+  readonly parts: ReadonlyArray<UpstreamPart>
+}
 
-/** `plugins/<name>/adapt.json`: store-side renames, descriptions and one-line summaries. */
-export const AdaptFile = Schema.Struct({
-  about: Schema.optionalKey(Schema.String),
-  names: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  descriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  shorts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
-})
+/** A recipe's adjustments (`recipeAdapt`): renames, descriptions and one-line summaries. */
 export interface Adapt {
   readonly about?: string
   readonly names: Readonly<Record<string, string>>

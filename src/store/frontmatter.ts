@@ -1,6 +1,6 @@
 // The frontmatter of a SKILL.md: plain `key: value` lines, where a value may go on over
 // indented lines (a block scalar `>-` or `|`, or a plain multi-line scalar). `|` keeps line
-// breaks; the others fold them into spaces. Same rules as the legacy CLI.
+// breaks; the others fold them into spaces.
 export const frontmatter = (text: string): Record<string, string> => {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
   if (!m) return {}

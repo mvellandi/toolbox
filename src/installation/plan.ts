@@ -1,5 +1,5 @@
 // The planner (docs/design/install.md): what the project should have (toolboxes, project
-// servers, the pin) and what it has (receipt or legacy locks, harness files) in; the operations
+// servers, the pin) and what it has (receipt, harness files) in; the operations
 // for the journaled writer and the next receipt out. It writes nothing, and every refusal
 // happens here, so a refused command leaves the project as it was.
 import { spawnSync } from "node:child_process"
@@ -19,7 +19,7 @@ import { errors as problemErrors, render } from "../packages/problem.ts"
 import { serverId, Store } from "../store/store.ts"
 import type { Op } from "./journal.ts"
 import { wouldChange } from "./journal.ts"
-import type { LegacyPin } from "./legacy.ts"
+import type { Pin } from "./pin.ts"
 import type { PerHarness, Receipt } from "./receipt.ts"
 import { emptyHarness } from "./receipt.ts"
 import { FIXED_EXCLUDES, hookBlock, MANIFEST, manifestText, MARK_BEGIN, RECEIPT, withAgentsSection, withExcludes, withHookBlock, withoutBlock } from "./texts.ts"
@@ -71,7 +71,7 @@ export interface LoadedPlugin {
   readonly build: string | undefined
 }
 
-/** A plugin folder read into memory and checked (Agent Plugins 1.0), as the legacy loadPlugin. */
+/** A plugin folder read into memory and checked (Agent Plugins 1.0). */
 const loadPlugin = (name: string, dir: string, warnings: Array<string>): LoadedPlugin | PlanRefused => {
   const errors: Array<string> = []
   const manifest = readJsonFile(path.join(dir, "plugin.json"), `plugin ${name}: plugin.json`)
@@ -295,14 +295,12 @@ export interface Want {
   readonly toolboxes: ReadonlyArray<string>
   readonly servers: ReadonlyArray<string>
   /** The pin to write; undefined removes it. */
-  readonly pin: LegacyPin | undefined
+  readonly pin: Pin | undefined
 }
 
 export interface PlanOptions {
   readonly env: Environment
   readonly current: Receipt
-  /** The project had legacy locks: they are removed once the receipt is written. */
-  readonly legacyLocks: boolean
   /** Write the AGENTS.md section (not in the worktree hook: it never edits a committed file). */
   readonly agentsMd: boolean
   readonly trust: boolean
@@ -335,7 +333,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     if (Option.isNone(dir)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
     const p = loadPlugin(n, dir.value, warnings)
     if (p instanceof PlanRefused) return yield* fail(p)
-    plugins.push({ ...p, build: store.layout === "collection" && dir.value !== path.join(store.root, "plugins", n) ? path.basename(dir.value) : undefined })
+    plugins.push({ ...p, build: dir.value !== path.join(store.root, "plugins", n) ? path.basename(dir.value) : undefined })
   }
   const seen = new Map<string, string>()
   for (const p of plugins) {
@@ -555,10 +553,10 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   }
   const trust = o.trust && want.pin ? trustOps(o.env, [mainCheckout(project), project], warnings) : []
 
-  // The receipt, last; the legacy locks go once it exists.
+  // The receipt, last.
   const receiptBase = {
     format: 1 as const,
-    ...(store.layout === "collection" ? { collection: { ...(Option.isSome(store.id) && { id: store.id.value }), root: store.root } } : {}),
+    collection: { id: store.id, root: store.root },
     toolboxes: [...want.toolboxes],
     plugins: plugins.map((p) => ({ name: p.name, version: p.version, ...(p.build && { build: p.build }), skills: [...p.skills], servers: Object.keys(p.servers) })),
     servers: Object.fromEntries(want.servers.map((id) => [id, pending[id] ? { pending: pending[id]! } : {}])),
@@ -566,15 +564,12 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     skipped
   }
   const ops: Array<Op> = [...removals, ...trees, ...dataOps, ...mcpOps, ...textOps, ...gitOps, ...trust]
-  const legacyOps: Array<Op> = o.legacyLocks
-    ? [".agents/toolbox.lock.json", ".agents/toolbox-mcp.lock.json"].map((rel) => ({ kind: "put", path: at(rel), content: { kind: "absent" }, label: `legacy lock ${rel} replaced by the receipt` }))
-    : []
   const canonical = (v: unknown): string =>
     Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
     : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
     : JSON.stringify(v)
   const sameReceipt = canonical({ ...o.current, installedAt: "" }) === canonical({ ...receiptBase, installedAt: "" })
-  const changed = ops.some(wouldChange) || legacyOps.some(wouldChange) || !sameReceipt || rmdirOps.length > 0 && !installed
+  const changed = ops.some(wouldChange) || !sameReceipt || rmdirOps.length > 0 && !installed
   if (!changed) return { ops: [], receipt: o.current, changed: false, warnings, skipped, pending } satisfies Plan
   if (!o.force && trees.concat(removals).some(wouldChange)) {
     const hits = runningAgents(project)
@@ -583,7 +578,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const receipt: Receipt | undefined = installed ? { ...receiptBase, installedAt: new Date().toISOString() } : undefined
   const receiptOp: Op = { kind: "put", path: at(RECEIPT), content: receipt ? { kind: "file", data: enc.encode(json(receipt)) } : { kind: "absent" }, label: "receipt" }
   // Empty folders go after the receipt, which may be the last file in them.
-  return { ops: [...ops, ...legacyOps, receiptOp, ...rmdirOps], receipt, changed: true, warnings, skipped, pending } satisfies Plan
+  return { ops: [...ops, receiptOp, ...rmdirOps], receipt, changed: true, warnings, skipped, pending } satisfies Plan
 })
 
 export { emptyHarness }

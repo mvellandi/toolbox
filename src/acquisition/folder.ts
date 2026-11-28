@@ -15,7 +15,7 @@ export interface Entry {
   readonly data: Uint8Array
 }
 
-/** Entries sorted by path (code-unit order, as the legacy CLI sorts). */
+/** Entries sorted by path (code-unit order). */
 export type Folder = ReadonlyArray<Entry>
 
 export class FolderUnreadable extends Schema.TaggedError<FolderUnreadable>()("FolderUnreadable", {
@@ -91,17 +91,6 @@ export const under = (to: string, entry: string) => (entry ? `${to}/${entry}` : 
 /** A part's own entries, back out of a built plugin. */
 export const partEntries = (folder: Folder, to: string): Folder =>
   folder.flatMap((e) => (e.path === to ? [{ ...e, path: "" }] : e.path.startsWith(`${to}/`) ? [{ ...e, path: e.path.slice(to.length + 1) }] : []))
-
-/** The legacy content hash (`t0`): SHA-256 over paths and contents (a link's target), first 16 hex digits. */
-export const legacyDigest = (folder: Folder) => {
-  const h = createHash("sha256")
-  for (const e of [...folder].sort(byPath)) {
-    h.update(e.path + "\0")
-    h.update(e.mode === "link" ? "link:" + text.decode(e.data) : e.data)
-    h.update("\0")
-  }
-  return `t0:${h.digest("hex").slice(0, 16)}`
-}
 
 /** The content digest (`t1`): SHA-256 over each entry's mode, path, length and contents. */
 export const digest = (folder: Folder) => {

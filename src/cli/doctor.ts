@@ -10,11 +10,11 @@ import { describe } from "../curation/build.ts"
 import { descriptionChars } from "../curation/contents.ts"
 import { detectHarnesses, versionChecks } from "../harness/detect.ts"
 import { inspectJournal, wouldChange } from "../installation/journal.ts"
-import { toolboxList } from "../installation/legacy.ts"
+import { toolboxList } from "../installation/pin.ts"
 import type { Environment } from "../installation/plan.ts"
 import { childRepos, gitCommonDir, kimiTrustFile, mainCheckout, plan, runningAgents } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
-import { emptyHarness, fromLegacy } from "../installation/receipt.ts"
+import { emptyHarness } from "../installation/receipt.ts"
 import type { Receipt } from "../installation/receipt.ts"
 import { MARK_BEGIN, REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
 import { json, project, store, withCollection } from "./shared.ts"
@@ -42,22 +42,20 @@ export const doctor = Command.make(
     const state = yield* stateDir
     const files = yield* readProjectFiles(projectDir)
     const pin = Option.getOrUndefined(files.pin)
-    const current: Receipt | undefined = Option.getOrUndefined(files.receipt) ??
-      (Option.isSome(files.lock) || Option.isSome(files.mcpLock) ? fromLegacy(Option.getOrUndefined(files.lock), Option.getOrUndefined(files.mcpLock)) : undefined)
+    const current: Receipt | undefined = Option.getOrUndefined(files.receipt)
 
     const journal = inspectJournal(state, projectDir)
     if (journal && !journal.running) warn("an interrupted tbx run left a journal; the next tbx command that writes finishes or undoes it (`tbx recover` shows it)")
 
     if (!pin) warn("no pin (.agents/toolbox.json); run `tbx use <toolbox>` or `tbx mcp add <id>`")
     else ok(`pin: ${[toolboxList(pin).length ? `toolbox ${toolboxList(pin).join(" + ")}` : "", pin.mcp?.length ? `mcp ${pin.mcp.join(", ")}` : ""].filter(Boolean).join("; ")}`)
-    if (Option.isSome(files.lock) && Option.isNone(files.receipt)) info("installed by the legacy CLI; the next `tbx sync` moves the locks to a receipt")
 
     // In sync: what would `tbx sync` change?
     if (pin) {
       const env: Environment = { home, kimiHome, script: fs.realpathSync(process.argv[1] ?? "tbx"), node: process.execPath }
       const receipt = current ?? { format: 1, installedAt: "", toolboxes: [], plugins: [], servers: {}, owned: { paths: [], createdFiles: [], createdDirs: [], mcp: { plugins: emptyHarness, project: emptyHarness } }, skipped: [] }
       const p = yield* plan(projectDir, { toolboxes: toolboxList(pin), servers: pin.mcp ?? [], pin }, {
-        env, current: receipt, legacyLocks: Option.isSome(files.lock) || Option.isSome(files.mcpLock), agentsMd: true, trust: true, force: true
+        env, current: receipt, agentsMd: true, trust: true, force: true
       }).pipe(Effect.map((x) => ({ ok: true as const, ...x })), Effect.catch((e) => Effect.succeed({ ok: false as const, reason: describe(e) })))
       if (!p.ok) warn(`cannot plan a sync: ${p.reason}`)
       else {

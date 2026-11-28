@@ -9,7 +9,7 @@ import { readFolder } from "../acquisition/folder.ts"
 import { Git, objectId } from "../acquisition/git.ts"
 import { refreshNpm } from "../acquisition/npm.ts"
 import { describe } from "../curation/build.ts"
-import { collectionStore, EditRefused, sourceHead } from "../curation/edit.ts"
+import { EditRefused, sourceHead } from "../curation/edit.ts"
 import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { installers, outdatedRows, prefetchFollowed, serverPins } from "../curation/outdated.ts"
 import { Reviewer } from "../curation/reviewer.ts"
@@ -48,7 +48,7 @@ export const update = Command.make(
     } else {
       yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
       for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
-      yield* Console.log(summary(rows, s.layout))
+      yield* Console.log(summary(rows))
     }
   }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
@@ -83,7 +83,7 @@ export const upgrade = Command.make(
     store
   },
   Effect.fn("upgrade")(function*({ names, reviewed, review, preview, diff, yes, noCommit }) {
-    const s = yield* collectionStore
+    const s = yield* Store
     const git = yield* Git
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path

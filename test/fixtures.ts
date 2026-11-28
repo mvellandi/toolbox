@@ -1,6 +1,5 @@
 // Git fixtures shared by the build and collection tests: a synthetic upstream repository and a
-// legacy store around it. No real skill content.
-import { createHash } from "node:crypto"
+// collection around it. No real skill content.
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -35,12 +34,15 @@ export function upstreamRepo(root: string) {
   return { up, commit: git(up, ["rev-parse", "HEAD"]) }
 }
 
-export function storeBase(store: string, up: string) {
-  write(store, {
-    "definitions/all.json": { name: "all", plugins: ["p1", "p2"] },
-    "sources.json": { sources: { up: { url: `file://${up}`, license: "MIT" } } }
+/** An empty collection with the upstream as source `up` and a toolbox `all` of `plugins`. */
+export function collectionBase(coll: string, up: string, plugins: Array<string> = []) {
+  const $schema = (kind: string) => `https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/${kind}.schema.json`
+  write(coll, {
+    "toolbox-collection.json": { $schema: $schema("collection"), format: 1, id: "c-0123456789ab", name: "Test" },
+    "toolboxes/all.json": { $schema: $schema("toolbox"), name: "all", plugins },
+    "sources.json": { $schema: $schema("sources"), sources: { up: { url: `file://${up}`, license: "MIT" } } }
   })
-  fs.mkdirSync(path.join(store, "plugins"), { recursive: true })
+  fs.mkdirSync(path.join(coll, "plugins"), { recursive: true })
 }
 
 export const files = (dir: string): Record<string, string> => {
@@ -50,29 +52,9 @@ export const files = (dir: string): Record<string, string> => {
       const p = path.join(d, e.name), rel = path.relative(dir, p)
       if (e.isSymbolicLink()) out[rel] = `link:${fs.readlinkSync(p)}`
       else if (e.isDirectory()) walk(p)
-      else if (!["upstream.json", "adapt.json"].includes(e.name)) out[rel] = `${(fs.statSync(p).mode & 0o111) ? "x " : ""}${fs.readFileSync(p, "utf8")}`
+      else if (e.name !== "recipe.json") out[rel] = `${(fs.statSync(p).mode & 0o111) ? "x " : ""}${fs.readFileSync(p, "utf8")}`
     }
   }
   walk(dir)
   return out
-}
-
-/** The legacy content hash of a folder (upstream.json `hash`), computed independently of the CLI. */
-export const treeHash = (dir: string) => {
-  const all: Array<string> = []
-  const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = path.join(d, e.name)
-      if (e.isDirectory()) walk(p)
-      else all.push(p)
-    }
-  }
-  walk(dir)
-  const h = createHash("sha256")
-  for (const f of all.sort()) {
-    h.update(path.relative(dir, f) + "\0")
-    h.update(fs.lstatSync(f).isSymbolicLink() ? "link:" + fs.readlinkSync(f) : fs.readFileSync(f))
-    h.update("\0")
-  }
-  return h.digest("hex").slice(0, 16)
 }

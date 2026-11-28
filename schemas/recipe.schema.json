@@ -60,7 +60,7 @@
           },
           "output": {
             "type": "string",
-            "description": "What the build made of it: t1:<sha256> (t0: from the legacy CLI)"
+            "description": "What the build made of it: t1:<sha256>"
           },
           "importedAt": {
             "type": "string",

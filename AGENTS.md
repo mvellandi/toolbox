@@ -5,14 +5,13 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 ## Commands
 
 - `npm run check`: typecheck (TypeScript 7, unused code is an error), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
-- The legacy CLI, the oracle during the port, is retired (2026-11-28; private, archived). The parity tests skip themselves unless `LEGACY_TOOLBOX` points to a checkout's `bin/toolbox.mjs`; CI always skips them.
 
 ## Rules
 
-- **Public repository.** No skill content from the owner's store, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/helpers.ts`). Scan with `grep -rn -i "/Users/\|btc\|bigtech" src test` before pushing.
+- **Public repository.** No skill content from the owner's collection, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/helpers.ts`). Scan with `grep -rn -i "/Users/\|btc\|bigtech" src test` before pushing.
 - Commits use the GitHub noreply address (repository-local `user.email`), never a personal email.
-- Black-box tests: run the bundle as a subprocess against throwaway projects and stores (`test/helpers.ts`). A ported command gets a parity test against the legacy CLI. Pure modules (such as `src/packages/`) are also tested in-process, importing the TypeScript directly (`test/packages.test.ts`).
-- Messages name the command `tbx`. Output may differ from the legacy CLI only where a decision allows it (error framing, `tbx` in hints) or where the legacy behaviour was a defect; record each such difference in the commit message.
+- Black-box tests: run the bundle as a subprocess against throwaway projects and collections (`test/helpers.ts`; `storeFixture` builds the shared one, every run gets a throwaway HOME). Pure modules (such as `src/packages/`) are also tested in-process, importing the TypeScript directly (`test/packages.test.ts`).
+- Messages name the command `tbx`.
 - Pin dependencies exactly. Import `@effect/platform-node` by subpath (`/NodeRuntime`, `/NodeServices`): the barrel pulls Redis, `ws` and `undici` into the bundle.
 - Offline commands never touch the network: git runs with `GIT_NO_LAZY_FETCH=1` (the source caches are blobless clones).
 
@@ -33,9 +32,9 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 
 - `src/cli/`: one file per command; `shared.ts` holds common flags and `withCollection`.
 - `src/packages/`: the formats of skills and plugins as Effect schemas (`SKILL.md` frontmatter, Agent Plugins `plugin.json` and `mcp.json`, harness manifests), `inspect` (what a folder is: skill, Agent Plugin, harness plugin; with problems), `discover` (the packages of a source tree, from paths alone). Import, build, install and `check` all use it.
-- `src/store/`: the collection read model (both layouts: a collection, or a legacy store), schemas, recipes and build keys, frontmatter, `collection init` and `migrate`.
-- `src/curation/`: toolbox contents, catalog, outdated; recipe adjustments (pure functions, ported exactly from the legacy CLI), `build`, `settle` (rebuild what a recipe change touches, record outputs, bump versions) and the edit operations (`edit.ts`). Commands that change a collection refuse a legacy store. The model reviewer is a port (`reviewer.ts`), configured per user.
+- `src/store/`: the collection read model, schemas, recipes and build keys, frontmatter, `collection init`.
+- `src/curation/`: toolbox contents, catalog, outdated; recipe adjustments (pure functions; builds depend on their exact bytes), `build`, `settle` (rebuild what a recipe change touches, record outputs, bump versions) and the edit operations (`edit.ts`). The model reviewer is a port (`reviewer.ts`), configured per user.
 - `src/acquisition/`: vendor adapters (`adapter.ts`, data in `adapters/`), the connector (`vendor.ts`), credential store (`secrets.ts`), token-to-host approvals, npm versions; git (offline by default; `clone`, `fetchBranches` and `fetchObjects` are the network calls, with a deadline and one retry), source cache, folders read from git into memory, digests.
-- `src/installation/`: project files (pin, legacy locks, receipt), status, the planner (`plan.ts`: reads everything, refuses before writing) and the journaled writer (`journal.ts`: synchronous file calls on purpose; `TBX_FAIL_AT`/`TBX_FAULT_AT` inject faults in tests).
+- `src/installation/`: project files (pin, receipt), status, the planner (`plan.ts`: reads everything, refuses before writing) and the journaled writer (`journal.ts`: synchronous file calls on purpose; `TBX_FAIL_AT`/`TBX_FAULT_AT` inject faults in tests).
 - `src/harness/`: MCP translation per harness, the Codex TOML blocks, harness detection and the verified versions (`harnesses.json`, facts in `docs/harnesses.md`).
 - `demo/`: the demo collection `tbx verify` installs, also a test fixture.
