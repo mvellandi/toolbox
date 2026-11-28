@@ -62,7 +62,7 @@ export class Store extends Context.Service<Store, {
 }>()("toolbox/store/Store") {
   /**
    * The collection at `--store`, else TOOLBOX_COLLECTION, else TOOLBOX_STORE, else "collection" in
-   * $XDG_CONFIG_HOME/toolbox/config.json, else ~/toolbox-collection, else a legacy ~/toolboxes.
+   * $XDG_CONFIG_HOME/toolbox/config.json, else ~/toolbox-collection.
    * A collection has `toolbox-collection.json`; a legacy store has `definitions/`.
    */
   static readonly layer = (storeFlag: Option.Option<string>) =>
@@ -76,7 +76,7 @@ export class Store extends Context.Service<Store, {
         const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
         const xdgConfig = Option.filter(yield* Config.option(Config.String("XDG_CONFIG_HOME")), (x) => x.startsWith("/"))
         const exists = (p: string) => fs.exists(p).pipe(Effect.orElseSucceed(() => false))
-        // The user config's "collection", then ~/toolbox-collection, then a legacy ~/toolboxes.
+        // The user config's "collection", then ~/toolbox-collection.
         const configured = yield* fs.readFileString(path.join(Option.getOrElse(xdgConfig, () => path.join(home, ".config")), "toolbox", "config.json")).pipe(
           Effect.map((t) => {
             try {
@@ -88,7 +88,7 @@ export class Store extends Context.Service<Store, {
           }),
           Effect.orElseSucceed(() => undefined)
         )
-        const fallback = home ? ((yield* exists(path.join(home, "toolbox-collection", COLLECTION_FILE))) ? path.join(home, "toolbox-collection") : path.join(home, "toolboxes")) : undefined
+        const fallback = home ? path.join(home, "toolbox-collection") : undefined
         const candidate = Option.getOrUndefined(storeFlag) ?? Option.getOrUndefined(collectionEnv) ?? Option.getOrUndefined(storeEnv) ?? configured ?? fallback
         const root = candidate ? path.resolve(candidate) : ""
         if (root && (yield* exists(path.join(root, COLLECTION_FILE)))) {

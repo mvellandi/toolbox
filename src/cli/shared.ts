@@ -7,7 +7,7 @@ import { Secrets } from "../acquisition/secrets.ts"
 import { Store } from "../store/store.ts"
 
 export const store = Flag.String("store").pipe(
-  Flag.withDescription("Collection folder (default: TOOLBOX_COLLECTION, the config file, ~/toolbox-collection, else ~/toolboxes)"),
+  Flag.withDescription("Collection folder (default: TOOLBOX_COLLECTION, the config file, else ~/toolbox-collection)"),
   Flag.optional
 )
 

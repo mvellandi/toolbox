@@ -33,7 +33,7 @@ const init = Command.make(
 const migrate = Command.make(
   "migrate",
   {
-    from: Flag.String("from").pipe(Flag.withDescription("The legacy store (default: TOOLBOX_STORE, else ~/toolboxes)"), Flag.optional),
+    from: Flag.String("from").pipe(Flag.withDescription("The legacy store (default: TOOLBOX_STORE)"), Flag.optional),
     to: Flag.String("to").pipe(Flag.withDescription("Folder for the collection (must not exist, or be empty)")),
     name,
     offline: Flag.Boolean("offline").pipe(Flag.withDescription("Check the build from the source cache only"), Flag.withDefault(false))

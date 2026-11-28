@@ -5,8 +5,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 ## Commands
 
 - `npm run check`: typecheck (TypeScript 7, unused code is an error), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
-- `LEGACY_TOOLBOX=$HOME/toolboxes/bin/toolbox.mjs node --test test/*.test.ts`: the same tests plus the comparisons with the legacy CLI, which is the oracle during the port. CI skips those (the legacy CLI is private); run them locally for every command you port.
-- On the owner's machine, also compare with the real store, read-only commands only: run `node ~/toolboxes/bin/toolbox.mjs <cmd>` and `./dist/tbx.mjs <cmd>`, replace `` `toolbox `` with `` `tbx `` in the legacy output, and diff. In zsh, capture exit codes without `PIPESTATUS` (write output to a file first).
+- The legacy CLI, the oracle during the port, is retired (2026-11-28; private, archived). The parity tests skip themselves unless `LEGACY_TOOLBOX` points to a checkout's `bin/toolbox.mjs`; CI always skips them.
 
 ## Rules
 
