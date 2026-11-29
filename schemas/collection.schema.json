@@ -13,6 +13,22 @@
     },
     "name": {
       "type": "string"
+    },
+    "from": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "commit"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

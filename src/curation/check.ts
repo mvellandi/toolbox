@@ -2,6 +2,7 @@
 // shows), references resolve, every plugin builds from the cache and passes the package check,
 // and toolboxes keep within their description budget. Offline; it writes only to the build cache.
 import { Effect, FileSystem, Option, Path, Result, Schema } from "effect"
+import { bundledAdapterIds } from "../acquisition/adapter.ts"
 import { readDiskFolder } from "../acquisition/folder.ts"
 import { serverProblem } from "../harness/mcp.ts"
 import { inspect } from "../packages/inspect.ts"
@@ -45,6 +46,13 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
     fs.readDirectory(path.join(root, dir)).pipe(Effect.map((fs) => fs.filter((f) => f.endsWith(".json")).sort()), Effect.orElseSucceed(() => [] as Array<string>))
 
   yield* decodeFile(COLLECTION_FILE, CollectionFile)
+  // Vendor adapters decide where a token goes: an imported collection's are never used, and one
+  // that replaces tbx's own is worth a look.
+  for (const f of yield* jsonFiles("adapters")) {
+    const id = f.slice(0, -5)
+    if (Option.isSome(store.from)) problems.push(warning(`adapters/${f}`, "not used: this collection was imported, and only tbx's own adapters and those of a collection you created are used"))
+    else if (bundledAdapterIds.includes(id)) problems.push(warning(`adapters/${f}`, `replaces tbx's own adapter ${id}; tokens for sources using it go where this file says`))
+  }
   const sourcesFile = yield* decodeFile("sources.json", SourcesFile)
   const sources = Option.match(sourcesFile, { onNone: () => ({}), onSome: (s) => s.sources })
   for (const [id, src] of Object.entries(sources)) {

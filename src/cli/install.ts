@@ -20,6 +20,7 @@ import type { Environment, Want } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import type { Receipt } from "../installation/receipt.ts"
 import { emptyHarness } from "../installation/receipt.ts"
+import { approveServer, serverDigest, serverSummary } from "../installation/server-review.ts"
 import { statusLines } from "../installation/status.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
@@ -138,9 +139,14 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
     notInstalled: avail.broken
   })
   for (const w of p.warnings) yield* Console.error(`warning: ${w}`)
+  const reviewLines = p.review.map((r) => `MCP server ${r.server} needs your review before it runs: it ${r.summary}. Approve it with \`tbx mcp approve ${r.server}\`, then \`tbx sync\`.`)
+  if (o.complete && reviewLines.length) {
+    return yield* new PlanRefused({ reason: `incomplete (--complete), nothing was changed:\n  ${reviewLines.join("\n  ")}` })
+  }
+  const notes = [...reviewLines, ...avail.lines]
   if (!p.changed) {
     yield* Console.log(o.upToDate(want))
-    for (const line of avail.lines) yield* Console.log(line)
+    for (const line of notes) yield* Console.log(line)
     return
   }
   const applied = yield* applyOps(state, project, p.ops)
@@ -152,8 +158,8 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
   }
   const after = yield* readProjectFiles(project)
   // What was left out is told once, below, with how to get it.
-  for (const line of statusLines(after).filter((l) => !/^ {2}(left out|not installed): /.test(l))) yield* Console.log(line)
-  if (avail.lines.length) yield* Console.log(["", ...avail.lines].join("\n"))
+  for (const line of statusLines(after).filter((l) => !/^ {2}(left out|not installed|needs review): /.test(l))) yield* Console.log(line)
+  if (notes.length) yield* Console.log(["", ...notes].join("\n"))
 })
 
 const label = (names: ReadonlyArray<string>) => names.join(" + ")
@@ -256,9 +262,55 @@ const mcpList = Command.make(
   }, withCollection)
 ).pipe(Command.withDescription("The collection's project MCP servers; * marks those this project pins"))
 
+/** The definition of a project server (`<id>`) or a plugin server (`<plugin>/<server>`), as its file has it. */
+const serverDefinition = Effect.fnUntraced(function*(name: string) {
+  const s = yield* Store
+  const readJson = (file: string): Record<string, unknown> | undefined => {
+    try {
+      const v = JSON.parse(fs.readFileSync(file, "utf8")) as unknown
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const slash = name.indexOf("/")
+  if (slash < 0) {
+    const def = /^[a-z0-9][a-z0-9.-]*$/.test(name) ? readJson(path.join(s.root, "servers", `${name}.json`)) : undefined
+    if (!def) return yield* new PlanRefused({ reason: `unknown MCP server: ${name} (see \`tbx mcp list\`, or <plugin>/<server> for a plugin's server)` })
+    return { definition: { server: def.server, env: def.env }, server: def.server }
+  }
+  const plugin = name.slice(0, slash), server = name.slice(slash + 1)
+  const leave = new Set((yield* unavailableParts([plugin])).map((l) => l.to))
+  const dir = yield* s.contentsDir(plugin, leave).pipe(
+    Effect.catchTag("PluginNotBuilt", () => Effect.fail(new PlanRefused({ reason: `plugin ${plugin} is not built yet; run \`tbx sync\` (or \`tbx build ${plugin}\`) first` })))
+  )
+  if (Option.isNone(dir)) return yield* new PlanRefused({ reason: `unknown plugin: ${plugin}` })
+  const def = (readJson(path.join(dir.value, "mcp.json"))?.mcpServers as Record<string, unknown> | undefined)?.[server]
+  if (def === undefined) return yield* new PlanRefused({ reason: `plugin ${plugin} has no MCP server ${server}` })
+  return { definition: def, server: def }
+})
+
+const mcpApprove = Command.make(
+  "approve",
+  { servers: Argument.String("server").pipe(Argument.variadic({ min: 1 })), store },
+  Effect.fn("mcp approve")(function*({ servers }) {
+    const s = yield* Store
+    if (Option.isNone(s.from)) {
+      yield* Console.log("Nothing to approve: this collection is yours. Only the MCP servers of an imported collection wait for approval.")
+      return
+    }
+    for (const name of servers) {
+      const d = yield* serverDefinition(name)
+      yield* approveServer(s.id, name, serverDigest(d.definition))
+      yield* Console.log(`Approved MCP server ${name} (from ${s.from.value.url}), exactly as defined:\n${JSON.stringify(d.definition, null, 2)}\nIt ${serverSummary(d.server)}. A change to it needs a new approval.`)
+    }
+    yield* Console.log("Run `tbx sync` in the projects that use it.")
+  }, withCollection)
+).pipe(Command.withDescription("Approve an imported collection's MCP server (<id>, or <plugin>/<server>) to run, exactly as it is defined now"))
+
 export const mcp = Command.make("mcp").pipe(
-  Command.withDescription("Project MCP servers: add, remove, list"),
-  Command.withSubcommands([mcpEdit(true), mcpEdit(false), mcpList])
+  Command.withDescription("Project MCP servers: add, remove, list; approve an imported collection's servers"),
+  Command.withSubcommands([mcpEdit(true), mcpEdit(false), mcpList, mcpApprove])
 )
 
 export const recoverCommand = Command.make(

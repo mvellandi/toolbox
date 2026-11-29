@@ -171,7 +171,7 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     bump: created ? new Set() : new Set([a.into]),
     relink: new Set([a.source]),
     fetch: a.fetch,
-    collectionRoot: Option.some(store.root)
+    collectionRoot: collectionRoot(store)
   })
   const writes: Array<Write> = created ? [{ path: `plugins/${a.into}/plugin.json`, data: manifest }, ...settled.writes] : [...settled.writes]
 
@@ -299,7 +299,7 @@ export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: Re
     bump: new Set([plugin]),
     relink: new Set(dropped.map((p) => p.source)),
     fetch,
-    collectionRoot: Option.some(store.root)
+    collectionRoot: collectionRoot(store)
   })
   // Mentions left in the built plugins (links or backticked names); they stay as they are.
   const mentions = new Set<string>()

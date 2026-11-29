@@ -34,6 +34,7 @@ const receiptData = ({ project, pin }: ProjectFiles, r: Receipt) => {
     projectServers: Object.entries(r.servers).map(([id, s]) => ({ id, pending: s.pending ?? null })),
     leftOut: r.leftOut ?? [],
     notInstalled: r.notInstalled ?? [],
+    needsReview: r.needsReview ?? [],
     matchesPin: sameToolboxes(toolboxList(p), r.toolboxes)
   }
 }
@@ -60,5 +61,6 @@ const receiptLines = (r: Receipt): Array<string> => {
     for (const [id, s] of Object.entries(r.servers)) out.push(`  ${id}\t${s.pending ? `pending: set ${s.pending.join(", ")}, then \`tbx sync\`` : activeHarnesses(r.owned.mcp.project, r.skipped, id).join(", ")}`)
     for (const s of r.skipped.filter((x) => Object.keys(r.servers).some((id) => x.split(" ")[1]?.startsWith(`${id}:`)))) out.push(`  not written: ${s}`)
   }
+  for (const n of r.needsReview ?? []) out.push(`  needs review: MCP server ${n.server} (${n.summary}); \`tbx mcp approve ${n.server}\``)
   return out
 }

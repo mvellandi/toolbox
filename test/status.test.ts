@@ -60,7 +60,7 @@ test("status: no toolbox", () => {
   assert.equal(r.status, 0)
   assert.equal(r.stdout, "No toolbox is active.\n")
   assert.deepEqual(JSON.parse(run(TBX, ["status", "--project", dir, "--json"]).stdout), {
-    project: dir, pin: null, installed: null, projectServers: [], leftOut: [], notInstalled: [], matchesPin: true
+    project: dir, pin: null, installed: null, projectServers: [], leftOut: [], notInstalled: [], needsReview: [], matchesPin: true
   })
 })
 

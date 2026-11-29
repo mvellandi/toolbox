@@ -29,7 +29,16 @@ export interface StorePlugin {
 
 export const COLLECTION_FILE = "toolbox-collection.json"
 export const COLLECTION_FORMAT = 1
-export const CollectionFile = Schema.Struct({ $schema: Schema.optionalKey(Schema.String), format: Schema.Unknown, id: Schema.String, name: Schema.String })
+/** Where an imported collection was copied from: a record only, nothing follows it. */
+export const CollectionOrigin = Schema.Struct({ url: Schema.String, commit: Schema.String })
+export type CollectionOrigin = typeof CollectionOrigin.Type
+export const CollectionFile = Schema.Struct({
+  $schema: Schema.optionalKey(Schema.String),
+  format: Schema.Unknown,
+  id: Schema.String,
+  name: Schema.String,
+  from: Schema.optionalKey(CollectionOrigin)
+})
 
 export const serverId = (plugin: string, server: string) => `${plugin}-${server}`.replace(/[^A-Za-z0-9_-]/g, "-")
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -47,6 +56,8 @@ export class Store extends Context.Service<Store, {
   readonly contentsDir: (name: string, leave?: ReadonlySet<string>) => Effect.Effect<Option.Option<string>, StoreFileInvalid | PluginNotBuilt>
   /** The collection's id (from toolbox-collection.json). */
   readonly id: string
+  /** Where it was imported from; None for a collection the user created. */
+  readonly from: Option.Option<CollectionOrigin>
   /** Every plugin made from a recipe. */
   readonly recipes: Effect.Effect<ReadonlyArray<PluginRecipe>, StoreFileInvalid>
   readonly adapt: (plugin: string) => Effect.Effect<Adapt, StoreFileInvalid>
@@ -93,14 +104,14 @@ export class Store extends Context.Service<Store, {
             Effect.mapError((e) => new StoreFileInvalid({ file: COLLECTION_FILE, reason: e.message }))
           )
           if (meta.format !== COLLECTION_FORMAT) return yield* new FormatUnsupported({ root, format: meta.format })
-          return makeStore(root, fs, path, yield* buildsDir, meta.id)
+          return makeStore(root, fs, path, yield* buildsDir, meta.id, Option.fromNullishOr(meta.from))
         }
         return yield* new StoreNotFound({ tried: root || "no location given" })
       })
     )
 }
 
-function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, builds: string, id: string): Store["Service"] {
+function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, builds: string, id: string, from: Option.Option<CollectionOrigin>): Store["Service"] {
   const rel = (file: string) => path.relative(root, file)
   const invalid = (file: string) => (e: { readonly message: string }) => new StoreFileInvalid({ file: rel(file), reason: e.message })
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
@@ -202,8 +213,11 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
     Effect.flatMap((ok) => ok ? readText(catalogFile).pipe(Effect.map(Option.some)) : Effect.succeed(Option.none<string>()))
   )
 
-  return Store.of({ root, id, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, contentsDir, recipes, adapt, upstream, sources, servers, hasServer, catalog })
+  return Store.of({ root, id, from, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, contentsDir, recipes, adapt, upstream, sources, servers, hasServer, catalog })
 }
 
-/** The collection's folder, for its own adapters. */
-export const collectionRoot = (s: Store["Service"]) => Option.some(s.root)
+/**
+ * The collection's folder, for its own vendor adapters (`adapters/<id>.json`); None for an
+ * imported collection, whose adapters are never used: an adapter decides where a token goes.
+ */
+export const collectionRoot = (s: Store["Service"]) => (Option.isSome(s.from) ? Option.none<string>() : Option.some(s.root))

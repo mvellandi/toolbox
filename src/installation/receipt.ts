@@ -39,7 +39,9 @@ export const Receipt = Schema.Struct({
     reason: Schema.String
   }))),
   /** Plugins not installed because they need a part that was left out. */
-  notInstalled: Schema.optionalKey(Schema.Array(Schema.Struct({ plugin: Schema.String, reason: Schema.String })))
+  notInstalled: Schema.optionalKey(Schema.Array(Schema.Struct({ plugin: Schema.String, reason: Schema.String }))),
+  /** MCP servers of an imported collection not written until approved (`tbx mcp approve`). */
+  needsReview: Schema.optionalKey(Schema.Array(Schema.Struct({ server: Schema.String, summary: Schema.String })))
 })
 export type Receipt = typeof Receipt.Type
 

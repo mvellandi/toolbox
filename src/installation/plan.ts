@@ -2,6 +2,7 @@
 // servers, the pin) and what it has (receipt, harness files) in; the operations
 // for the journaled writer and the next receipt out. It writes nothing, and every refusal
 // happens here, so a refused command leaves the project as it was.
+import { approvedServers, serverDigest, serverSummary } from "./server-review.ts"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -320,6 +321,8 @@ export interface Plan {
   readonly warnings: ReadonlyArray<string>
   readonly skipped: ReadonlyArray<string>
   readonly pending: Readonly<Record<string, ReadonlyArray<string>>>
+  /** MCP servers of an imported collection held back until approved (`tbx mcp approve`). */
+  readonly review: ReadonlyArray<{ readonly server: string; readonly summary: string }>
 }
 
 export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: PlanOptions) {
@@ -342,6 +345,19 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     if (p instanceof PlanRefused) return yield* fail(p)
     plugins.push({ ...p, build: dir.value !== path.join(store.root, "plugins", n) ? path.basename(dir.value) : undefined })
   }
+  // An imported collection's MCP servers run only as the user approved them (server-review.ts).
+  const review: Array<{ server: string; summary: string }> = []
+  const approved = Option.isSome(store.from) ? yield* approvedServers(store.id) : undefined
+  if (approved) {
+    for (const [i, p] of plugins.entries()) {
+      const kept: Record<string, Declared> = {}
+      for (const [n, s] of Object.entries(p.servers)) {
+        if (approved(`${p.name}/${n}`, serverDigest(s))) kept[n] = s
+        else review.push({ server: `${p.name}/${n}`, summary: serverSummary(s) })
+      }
+      plugins[i] = { ...p, servers: kept }
+    }
+  }
   const seen = new Map<string, string>()
   for (const p of plugins) {
     for (const s of [...p.skills.map((x) => `skill ${x}`), ...Object.keys(p.servers).map((x) => `MCP server ${x}`)]) {
@@ -357,6 +373,10 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   for (const id of want.servers) {
     const d = loadServer(store.root, id, catalog)
     if (d instanceof PlanRefused) return yield* fail(d)
+    if (approved && !approved(id, serverDigest({ server: d.def.server, env: d.def.env }))) {
+      review.push({ server: id, summary: serverSummary(d.def.server) })
+      continue
+    }
     const r = resolveServer(d.server, d.env)
     if ("pending" in r) {
       pending[id] = r.pending
@@ -570,7 +590,8 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     owned: { paths: wantedPaths, createdFiles: [...createdFiles].sort(), createdDirs: [...createdDirs].sort(), mcp },
     skipped,
     ...(installed && o.leftOut?.length && { leftOut: o.leftOut.map((l) => ({ plugin: l.plugin, to: l.to, source: l.source, access: l.access, reason: l.reason })) }),
-    ...(installed && o.notInstalled?.length && { notInstalled: [...o.notInstalled] })
+    ...(installed && o.notInstalled?.length && { notInstalled: [...o.notInstalled] }),
+    ...(installed && review.length && { needsReview: review })
   }
   const ops: Array<Op> = [...removals, ...trees, ...dataOps, ...mcpOps, ...textOps, ...gitOps, ...trust]
   const canonical = (v: unknown): string =>
@@ -579,7 +600,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     : JSON.stringify(v)
   const sameReceipt = canonical({ ...o.current, installedAt: "" }) === canonical({ ...receiptBase, installedAt: "" })
   const changed = ops.some(wouldChange) || !sameReceipt || rmdirOps.length > 0 && !installed
-  if (!changed) return { ops: [], receipt: o.current, changed: false, warnings, skipped, pending } satisfies Plan
+  if (!changed) return { ops: [], receipt: o.current, changed: false, warnings, skipped, pending, review } satisfies Plan
   if (!o.force && trees.concat(removals).some(wouldChange)) {
     const hits = runningAgents(project)
     if (hits.length) return yield* fail(refuse(`agent processes are running in this project:\n  ${hits.join("\n  ")}\nStop them, or use --force.`))
@@ -587,7 +608,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const receipt: Receipt | undefined = installed ? { ...receiptBase, installedAt: new Date().toISOString() } : undefined
   const receiptOp: Op = { kind: "put", path: at(RECEIPT), content: receipt ? { kind: "file", data: enc.encode(json(receipt)) } : { kind: "absent" }, label: "receipt" }
   // Empty folders go after the receipt, which may be the last file in them.
-  return { ops: [...ops, receiptOp, ...rmdirOps], receipt, changed: true, warnings, skipped, pending } satisfies Plan
+  return { ops: [...ops, receiptOp, ...rmdirOps], receipt, changed: true, warnings, skipped, pending, review } satisfies Plan
 })
 
 export { emptyHarness }

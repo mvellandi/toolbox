@@ -201,14 +201,14 @@ Collections and sources are untrusted input. These are the rules:
 | Collections are data: references, recipes, notes. Importing runs no code. | everyone importing | holds today |
 | Tokens are kept in the system credential store, never in files. | token owners | holds today |
 | A token goes only to a host the user approved for that source. | token owners | holds today |
-| Adapters come from tbx releases. A collection's own `adapters/<id>.json` is honored only in a collection the user created (not an imported copy), and import never copies one. New vendors arrive as reviewed pull requests to tbx. | token owners | new |
-| An MCP server in an imported collection is "needs review" until the user approves its command, arguments, URL and requested environment variables. The same holds when any of these change upstream. | everyone importing | new for import; `upgrade` already does this for changed commands |
+| Adapters come from tbx releases. A collection's own `adapters/<id>.json` is honored only in a collection the user created (not an imported copy), and import never copies one. New vendors arrive as reviewed pull requests to tbx. | token owners | built: an imported collection is one whose `toolbox-collection.json` records `from`; `check` warns about its `adapters/`, and about a collection adapter that replaces one of tbx's |
+| An MCP server in an imported collection is "needs review" until the user approves its command, arguments, URL and requested environment variables. The same holds when any of these change upstream. | everyone importing | built: `tbx mcp approve <id \| plugin/server>` records the definition's fingerprint per collection (`$XDG_STATE_HOME/toolbox/servers.json`); a held server is reported at install, in `status` and in the receipt, and `--complete` refuses |
 | Import prints the resolved kind, URL and commit before writing, and validates paths and links. | everyone importing | new |
 | Config names never override the shipped `tbx` name. | everyone importing | new |
 | Export uses an allowlist, refuses while reviews are pending, and lists premium text for review. | the publisher | new |
 | `private` is never guessed. | the publisher | new |
 | Offline commands never touch the network. Availability is checked locally. | everyone | holds today |
-| `--complete` fails instead of installing partly. | teams, CI | new |
+| `--complete` fails instead of installing partly. | teams, CI | built |
 
 ## Order of work
 
