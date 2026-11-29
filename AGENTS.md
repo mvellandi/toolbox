@@ -8,7 +8,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 
 ## Rules
 
-- **Public repository.** No skill content from the owner's collection, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/helpers.ts`). Scan with `grep -rn -i "/Users/\|btc\|bigtech" src test` before pushing.
+- **Public repository.** No skill content from the owner's collection, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/helpers.ts`). Scan with `grep -rn -i "/Users/\|btc\|bigtech" src test agent-skills` before pushing.
 - Commits use the GitHub noreply address (repository-local `user.email`), never a personal email.
 - Black-box tests: run the bundle as a subprocess against throwaway projects and collections (`test/helpers.ts`; `storeFixture` builds the shared one, every run gets a throwaway HOME). Pure modules (such as `src/packages/`) are also tested in-process, importing the TypeScript directly (`test/packages.test.ts`).
 - Messages name the command `tbx`.
@@ -37,4 +37,5 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 - `src/acquisition/`: vendor adapters (`adapter.ts`, data in `adapters/`), the connector (`vendor.ts`), credential store (`secrets.ts`), token-to-host approvals, npm versions; git (offline by default; `clone`, `fetchBranches` and `fetchObjects` are the network calls, with a deadline and one retry), source cache, folders read from git into memory, digests.
 - `src/installation/`: project files (pin, receipt), status, approvals of an imported collection's MCP servers (`server-review.ts`), the planner (`plan.ts`: reads everything, refuses before writing) and the journaled writer (`journal.ts`: synchronous file calls on purpose; `TBX_FAIL_AT`/`TBX_FAULT_AT` inject faults in tests).
 - `src/harness/`: MCP translation per harness, the Codex TOML blocks, harness detection and the verified versions (`harnesses.json`, facts in `docs/harnesses.md`).
+- `agent-skills/`: the user-level skills `tbx agent-skill install` writes (`toolbox`, `toolbox-curate`), embedded in the bundle as text; tested with the package check.
 - `demo/`: the demo collection `tbx verify` installs, also a test fixture.

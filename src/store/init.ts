@@ -38,7 +38,26 @@ const writeAll = Effect.fnUntraced(function*(dir: string, entries: ReadonlyArray
 
 const header = (name: string) => json(withSchema("collection", { format: COLLECTION_FORMAT, id: `c-${randomBytes(6).toString("hex")}`, name }))
 
+/** A starter for the owner's conventions, read by agents that curate the collection (the `toolbox-curate` skill). */
+export const AGENTS_STUB = `# Curating this collection
+
+Conventions for agents that change this collection with \`tbx\` (the \`toolbox-curate\` skill reads this file first, and it wins over the skill on these points). Replace the examples with your own.
+
+## What belongs here
+
+- Example: public and premium sources only; nothing personal. (Or: a private collection, for personal plugins too.)
+
+## Names and sizes
+
+- Example: toolboxes are named for a kind of work (\`writing\`, \`ui-polish\`), small enough to combine two in one project.
+
+## Before committing
+
+- \`tbx check\` reports no problems.
+- Example: one commit per change, with a message that says why.
+`
+
 export const initCollection = Effect.fnUntraced(function*(dir: string, name: string) {
   yield* checkTarget(dir)
-  yield* writeAll(dir, [text(COLLECTION_FILE, header(name)), text("sources.json", json(withSchema("sources", { sources: {} })))])
+  yield* writeAll(dir, [text(COLLECTION_FILE, header(name)), text("AGENTS.md", AGENTS_STUB), text("sources.json", json(withSchema("sources", { sources: {} })))])
 })

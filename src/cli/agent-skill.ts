@@ -1,6 +1,7 @@
-// `tbx agent-skill install | remove`: one user-level skill, outside every toolbox, so that a
-// session in any project can report the project's toolbox state. A copy (an npm upgrade may
-// move the package), in ~/.agents/skills (Codex, Kimi Code, Pi) and ~/.claude/skills.
+// `tbx agent-skill install | remove [name...]`: user-level skills, outside every toolbox. `toolbox`
+// lets a session in any project report the project's toolbox state; `toolbox-curate` lets an agent
+// organize the user's collections (docs/design/curation-skill.md). Copies (an npm upgrade may move
+// the package), in ~/.agents/skills (Codex, Kimi Code, Pi) and ~/.claude/skills.
 import fs from "node:fs"
 import path from "node:path"
 import { Config, Console, Effect } from "effect"
@@ -11,44 +12,19 @@ import type { Op } from "../installation/journal.ts"
 import { applyOps } from "../installation/journal.ts"
 import { PlanRefused } from "../installation/plan.ts"
 import { frontmatter } from "../store/frontmatter.ts"
+import toolboxSkill from "../../agent-skills/toolbox/SKILL.md"
+import curateSkill from "../../agent-skills/toolbox-curate/SKILL.md"
 
-export const AGENT_SKILL = "toolbox"
+/** The user-level skills tbx installs, outside every toolbox (texts in agent-skills/, embedded in the bundle). */
+export const AGENT_SKILLS: ReadonlyArray<{ readonly name: string; readonly text: string }> = [
+  { name: "toolbox", text: toolboxSkill },
+  { name: "toolbox-curate", text: curateSkill }
+]
 
-export const AGENT_SKILL_TEXT = `---
-name: toolbox
-description: Show the toolbox state of the current project, meaning which toolboxes, plugins, skills and MCP servers the \`tbx\` command installed. Use when the user asks which toolboxes are active, or before changing toolboxes, so that the previous state is on record in the conversation.
----
-
-# Toolbox state
-
-\`tbx\` is a command on \`PATH\` that installs named toolboxes of agent skills and MCP servers into a project. This skill puts the current project's state into the conversation, so that the user can see it now and find it again later.
-
-## Report the state
-
-1. Run \`tbx status --json\` in the project root: the folder with \`.agents/toolbox.json\`, usually the working directory.
-2. Print this block, filled in from the JSON, and nothing more unless the user asks:
-
-   \`\`\`
-   Toolbox state: <project folder name>, <local date and time>
-   - Toolboxes: <installed.toolboxes, or "none">
-   - Project MCP servers: <projectServers ids, or "none">
-   - Plugins: <name@version for each of installed.plugins>
-   - Pin: <"matches the install", or "differs: the pin names <pin.toolboxes>; run \`tbx sync\`">
-   \`\`\`
-
-3. If the command is missing or fails, say so and show its error. Do not work out the state from files.
-
-## What the state means for this session
-
-The state is the project's state now. A session keeps the skills and MCP servers it started with. If the toolboxes changed after this session started, it still has the old ones; a new, resumed or forked session gets the new ones. Say this when the user is about to change toolboxes.
-
-This skill only reports. The user changes toolboxes with \`tbx use <toolbox>...\`.
-`
-
-const places = (home: string) => [path.join(home, ".agents", "skills", AGENT_SKILL), path.join(home, ".claude", "skills", AGENT_SKILL)]
+const places = (home: string, name: string) => [path.join(home, ".agents", "skills", name), path.join(home, ".claude", "skills", name)]
 
 /** Only a link, or a folder whose SKILL.md is this skill, is replaced or removed. */
-const ours = (p: string) => {
+const ours = (p: string, name: string) => {
   let st: fs.Stats
   try {
     st = fs.lstatSync(p)
@@ -57,29 +33,38 @@ const ours = (p: string) => {
   }
   if (st.isSymbolicLink()) return "ours" as const
   const md = path.join(p, "SKILL.md")
-  return st.isDirectory() && fs.existsSync(md) && frontmatter(fs.readFileSync(md, "utf8")).name === AGENT_SKILL ? "ours" as const : "foreign" as const
+  return st.isDirectory() && fs.existsSync(md) && frontmatter(fs.readFileSync(md, "utf8")).name === name ? "ours" as const : "foreign" as const
 }
+
+const names = AGENT_SKILLS.map((s) => s.name)
 
 export const agentSkill = Command.make(
   "agent-skill",
-  { action: Argument.ChoiceWithValue("action", [["install", "install"], ["remove", "remove"]] as const) },
-  Effect.fn("agent-skill")(function*({ action }) {
+  {
+    action: Argument.ChoiceWithValue("action", [["install", "install"], ["remove", "remove"]] as const),
+    which: Argument.String("name").pipe(Argument.withDescription(`Only these skills: ${names.join(", ")} (default: all)`), Argument.variadic())
+  },
+  Effect.fn("agent-skill")(function*({ action, which }) {
     const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
-    const targets = places(home)
-    const foreign = targets.filter((p) => ours(p) === "foreign")
-    if (foreign.length) return yield* new PlanRefused({ reason: `${foreign.join(", ")} exists and is not the ${AGENT_SKILL} skill; move it away first` })
-    const ops: Array<Op> = targets.map((p) => ({
+    const unknown = which.filter((n) => !names.includes(n))
+    if (unknown.length) return yield* new PlanRefused({ reason: `no such skill: ${unknown.join(", ")}; tbx has ${names.join(", ")}` })
+    const chosen = AGENT_SKILLS.filter((s) => !which.length || which.includes(s.name))
+    const targets = chosen.flatMap((s) => places(home, s.name).map((p) => ({ p, skill: s })))
+    const foreign = targets.filter((t) => ours(t.p, t.skill.name) === "foreign")
+    if (foreign.length) return yield* new PlanRefused({ reason: `${foreign.map((t) => `${t.p} exists and is not the ${t.skill.name} skill`).join("; ")}; move it away first` })
+    const ops: Array<Op> = targets.map(({ p, skill }) => ({
       kind: "put",
       path: p,
       label: p,
-      content: action === "install" ? { kind: "tree", folder: [{ path: "SKILL.md", mode: "file", data: new TextEncoder().encode(AGENT_SKILL_TEXT) }] } : { kind: "absent" }
+      content: action === "install" ? { kind: "tree", folder: [{ path: "SKILL.md", mode: "file", data: new TextEncoder().encode(skill.text) }] } : { kind: "absent" }
     }))
     const applied = yield* applyOps(yield* stateDir, home, ops)
+    const list = chosen.map((s) => `\`${s.name}\``).join(" and ")
     if (action === "install") {
-      yield* Console.log(applied.changed.length ? `Installed the \`${AGENT_SKILL}\` skill for Claude Code, Codex, Kimi Code and Pi (user level):\n  ${targets.join("\n  ")}` : `The \`${AGENT_SKILL}\` skill is installed and current.`)
-      yield* Console.log("Sessions that started before do not have it.")
+      yield* Console.log(applied.changed.length ? `Installed ${list} for Claude Code, Codex, Kimi Code and Pi (user level):\n  ${applied.changed.join("\n  ")}` : `${list}: installed and current.`)
+      yield* Console.log("Sessions that started before do not have them.")
       // Agents run tbx in non-interactive shells, where an alias does not exist.
       if (!onPath("tbx")) yield* Console.log("warning: `tbx` is not on PATH, so agents cannot run it; install the package globally (npm install -g @mvellandi/toolbox) or link dist/tbx.mjs into a folder on PATH.")
-    } else yield* Console.log(applied.changed.length ? `Removed:\n  ${applied.changed.join("\n  ")}` : `The \`${AGENT_SKILL}\` skill is not installed.`)
+    } else yield* Console.log(applied.changed.length ? `Removed:\n  ${applied.changed.join("\n  ")}` : `${list}: not installed.`)
   })
-).pipe(Command.withDescription("Install or remove the user-level `toolbox` skill, which reports a project's toolbox state"))
+).pipe(Command.withDescription("Install or remove the user-level skills: `toolbox` (reports a project's toolbox state) and `toolbox-curate` (organizes your collections)"))

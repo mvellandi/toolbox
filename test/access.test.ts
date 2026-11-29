@@ -121,6 +121,12 @@ test("access: list shows each toolbox's access and what is unavailable; check is
   assert.match(list.stdout, /^daily\twords, mixed, journal, paid\t\d+ chars[^\t]*\tpublic \+ premium \+ private \(4 unavailable: diary: not in the source cache; run `tbx source fetch diary`; vendor: no token\)\tDaily work\.$/m)
   assert.match(list.stdout, /^writing\twords\t\d+ chars[^\t]*\tpublic\t/m)
 
+  // The same as JSON, for agents.
+  const asJson = JSON.parse(run(["list", "--json"]).stdout) as { toolboxes: Array<{ name: string; collection: string; access: Array<string>; unavailable: Array<{ source: string }> }>; pluginsInNoToolbox: Array<string> }
+  const daily = asJson.toolboxes.find((t) => t.name === "daily")!
+  assert.deepEqual([daily.collection, daily.access, daily.unavailable.length, [...new Set(daily.unavailable.map((u) => u.source))].sort()], [store, ["public", "premium", "private"], 4, ["diary", "vendor"]])
+  assert.ok(Array.isArray(asJson.pluginsInNoToolbox))
+
   const onlyPrivate = run(["list", "--access", "private"])
   assert.deepEqual(onlyPrivate.stdout.trim().split("\n").map((l) => l.split("\t")[0]), ["daily", "secret"])
 

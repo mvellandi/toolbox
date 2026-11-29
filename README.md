@@ -18,6 +18,7 @@ tbx import <source> <path>... --into <plugin> # take skill folders, or a whole p
 tbx create <toolbox> --plugins <a,b>          # a toolbox: a named set of plugins
 tbx update && tbx upgrade                     # fetch, then apply upstream changes you reviewed
 tbx check                                     # is the collection consistent? (offline; fits CI)
+tbx agent-skill install                       # skills for your agents: `toolbox` (a project's state), `toolbox-curate` (organize collections)
 
 # A project
 tbx use <toolbox>...                          # install and pin (.agents/toolbox.json; commit it)
@@ -27,7 +28,7 @@ tbx doctor                                    # what is out of date or untrusted
 tbx clear
 ```
 
-Every command has `--help`; `check`, `doctor`, `import`, `build`, `outdated` and `status` also print JSON with `--json`. `tbx build`, `adapt`, `move`, `drop`, `outdated`, `catalog`, `list`, `skills`, `status`, `trust`, `recover`, `report`, `verify` and `agent-skill` cover the rest.
+Every command has `--help`; `check`, `doctor`, `import`, `build`, `outdated`, `list`, `skills`, `catalog` and `status` also print JSON with `--json`. `tbx build`, `adapt`, `move`, `drop`, `outdated`, `catalog`, `list`, `skills`, `status`, `trust`, `recover`, `report`, `verify` and `agent-skill` cover the rest.
 
 **Skills and plugins.** A skill is a folder with a `SKILL.md` ([Agent Skills](https://agentskills.io)). Every plugin in a collection is an [Agent Plugins 1.0](https://agent-plugins.org/specification) plugin. `tbx import` takes skill folders, an Agent Plugin whole, or a harness plugin (a folder with manifests for Claude Code, Codex, Cursor and others): from a harness plugin it takes the skills, the folders they link to and the license files, and leaves out what only one harness uses. A plugin imported whole is followed: `tbx outdated` lists what is added to it upstream, and `tbx upgrade` takes it after review. `tbx build` checks every built plugin, so a recipe that would install badly fails there. Collection files carry a `$schema` ([schemas/](schemas/)), so an editor completes and checks hand edits.
 

@@ -13,6 +13,7 @@ const result = await build({
   minify: true,
   legalComments: "eof",
   metafile: true,
+  loader: { ".md": "text" },
   define: { TBX_VERSION: JSON.stringify(pkg.version) },
   banner: {
     js: [

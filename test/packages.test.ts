@@ -1,6 +1,7 @@
 // The package model, in-process (no bundle, no child process): what a folder is, its problems,
 // and the packages of a source tree.
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import { test } from "node:test"
 import type { Folder } from "../src/acquisition/folder.ts"
 import { AGENT_MCP_SCHEMA, AGENT_PLUGIN_SCHEMA } from "../src/packages/formats.ts"
@@ -118,4 +119,11 @@ test("discover: plugins of each kind with their skills, standalone skills, marke
   assert.deepEqual(discover(["SKILL.md", "skills/x/SKILL.md"]).skills, [""])
   assert.deepEqual(discover(["skills/loose/SKILL.md", "a/SKILL.md", "a/refs/SKILL.md"]).skills, ["a", "skills/loose"])
   assert.deepEqual(d.marketplaces, [".claude-plugin/marketplace.json"])
+})
+
+test("the skills tbx installs (agent-skills/) pass the package check, with descriptions under the limit", () => {
+  for (const name of ["toolbox", "toolbox-curate"]) {
+    const text = fs.readFileSync(new URL(`../agent-skills/${name}/SKILL.md`, import.meta.url), "utf8")
+    assert.deepEqual(lines(inspectSkill(folder({ "SKILL.md": text }), name, { nameMismatch: "error" })), [], name)
+  }
 })

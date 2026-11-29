@@ -52,20 +52,27 @@ test("doctor: up to date after use; says what sync would change; trust, hook and
   assert.match(ok(tbx(["doctor", "--project", empty, "--store", DEMO], m.env), "doctor"), /^WARN {2}no pin \(\.agents\/toolbox\.json\)/)
 })
 
-test("agent-skill: installs a copy for both skill folders, current on a second run; removes only its own", () => {
+test("agent-skill: installs copies of both skills for both skill folders, current on a second run; removes by name, only its own", () => {
   const m = machine("tbx-agent-skill-")
   const out = ok(tbx(["agent-skill", "install"], m.env), "install")
-  assert.match(out, /Installed the `toolbox` skill/)
-  for (const d of [".agents/skills/toolbox", ".claude/skills/toolbox"]) {
-    const text = fs.readFileSync(path.join(m.home, d, "SKILL.md"), "utf8")
-    assert.match(text, /^---\nname: toolbox\n/)
-    assert.match(text, /Run `tbx status --json`/)
+  assert.match(out, /Installed `toolbox` and `toolbox-curate`/)
+  for (const base of [".agents/skills", ".claude/skills"]) {
+    const state = fs.readFileSync(path.join(m.home, base, "toolbox/SKILL.md"), "utf8")
+    assert.match(state, /^---\nname: toolbox\n/)
+    assert.match(state, /Run `tbx status --json`/)
+    const curate = fs.readFileSync(path.join(m.home, base, "toolbox-curate/SKILL.md"), "utf8")
+    assert.match(curate, /^---\nname: toolbox-curate\n/)
+    assert.match(curate, /`tbx collection list`/)
   }
   assert.match(ok(tbx(["agent-skill", "install"], m.env), "again"), /installed and current/)
+  ok(tbx(["agent-skill", "remove", "toolbox-curate"], m.env), "remove one")
+  assert.ok(!fs.existsSync(path.join(m.home, ".claude/skills/toolbox-curate")) && fs.existsSync(path.join(m.home, ".claude/skills/toolbox/SKILL.md")))
+  assert.match(tbx(["agent-skill", "install", "nope"], m.env).stderr, /no such skill: nope; tbx has toolbox, toolbox-curate/)
   ok(tbx(["agent-skill", "remove"], m.env), "remove")
   assert.ok(!fs.existsSync(path.join(m.home, ".agents/skills/toolbox")) && !fs.existsSync(path.join(m.home, ".claude/skills/toolbox")))
   write(m.home, { ".claude/skills/toolbox/SKILL.md": "---\nname: other\n---\n" })
   assert.match(tbx(["agent-skill", "install"], m.env).stderr, /exists and is not the toolbox skill; move it away first/)
+  assert.ok(!fs.existsSync(path.join(m.home, ".claude/skills/toolbox-curate")), "nothing is written when one target is foreign")
 })
 
 test("verify: both scenarios with fake harnesses; trust is removed afterwards; --record saves the versions", () => {
