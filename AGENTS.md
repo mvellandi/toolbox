@@ -1,6 +1,6 @@
 # Working on tbx
 
-Rules and lessons for agents working in this repository. The rewrite's plan and decisions live in the owner's private collection (`~/toolbox-collection/private/plan.md`, and `private/reviews/261127-effect-rewrite/decision.md` there); read them before starting a phase.
+Rules and lessons for agents working in this repository. The rewrite's plan and decisions live in the owner's private collection (`~/toolbox-private/private/plan.md`, and `private/reviews/261127-effect-rewrite/decision.md` there); read them before starting a phase.
 
 ## Commands
 
