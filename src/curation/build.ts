@@ -7,11 +7,13 @@ import { loadAdapter } from "../acquisition/adapter.ts"
 import { buildsDir, cacheDir } from "../acquisition/cache.ts"
 import type { Entry, Folder } from "../acquisition/folder.ts"
 import { digest, readFolder, under, writeFolder } from "../acquisition/folder.ts"
-import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
+import { clone, fetchBranches, originIs, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { buildKey, lastSegment, placements, withoutParts } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
+import { collectionRoot } from "../store/store.ts"
+import type { StoreApi } from "../store/store.ts"
 import { adjustMarkdown, builtLinks, setDescription, setSkillName } from "./adjust.ts"
 import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
@@ -55,8 +57,8 @@ export interface BuildOptions {
   readonly all: ReadonlyArray<PluginRecipe>
   /** Download what the cache lacks (blobs, newer branches, a missing clone, a vendor's current content). */
   readonly fetch: boolean
-  /** The collection, for its own vendor adapters; per source when the build spans several collections (`adapterRoots`). */
-  readonly collectionRoot: Option.Option<string> | ((source: string) => Option.Option<string>)
+  /** The collection, for its own vendor adapters. */
+  readonly collectionRoot: Option.Option<string>
   /**
    * Parts to leave out, per plugin, by their `to` path: the parts an install cannot have (see
    * `unavailableParts`). A plugin whose remaining skills link to a part left out is not built.
@@ -107,7 +109,7 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
 
   // A vendor's current content, fetched with the user's token: once per source and run.
   const vendorFetch = (id: string, adapterId: string) =>
-    loadAdapter(adapterId, typeof options.collectionRoot === "function" ? options.collectionRoot(id) : options.collectionRoot).pipe(
+    loadAdapter(adapterId, options.collectionRoot).pipe(
       Effect.flatMap((a) => fetchVendor(id, a.adapter)),
       Effect.map((r): { repo: string; fetched: boolean } | string => ({ repo: r.repo, fetched: true })),
       Effect.catch((e) => Effect.succeed(describe(e)))
@@ -123,7 +125,12 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     if (!src) result = `unknown source ${id} (not in sources.json)`
     else {
       const repo = path.join(cache, src.api ? `${id}.snapshots` : `${id}.git`)
-      const present = yield* fs.exists(repo).pipe(Effect.orElseSucceed(() => false))
+      let present = yield* fs.exists(repo).pipe(Effect.orElseSucceed(() => false))
+      // A cache of another repository under this id is not this source's: replaced when fetching.
+      if (present && src.url && !(yield* originIs(repo, src.url).pipe(Effect.orElseSucceed(() => false)))) {
+        if (options.fetch) yield* fs.remove(repo, { recursive: true }).pipe(Effect.ignore)
+        present = false
+      }
       if (present) result = { repo, fetched: false }
       else if (src.api) {
         result = options.fetch ? yield* vendorFetch(id, src.api) : "no snapshot in the cache (offline)"
@@ -230,6 +237,28 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     }
   }
   return builds
+})
+
+/**
+ * Builds plugins of several collections, each with its own collection's sources, recipes (for links
+ * between siblings) and adapters: the same build that collection alone would make, so the key the
+ * install looks up is the key built.
+ */
+export const buildInCollections = Effect.fnUntraced(function*(
+  store: StoreApi,
+  plugins: ReadonlyArray<string>,
+  options: { readonly fetch: boolean; readonly leave?: ReadonlyMap<string, ReadonlySet<string>> }
+) {
+  const builds: Array<PluginBuild> = []
+  for (const m of store.members) {
+    const all = yield* m.recipes
+    const targets = all.filter((r) => plugins.includes(r.plugin))
+    if (!targets.length) continue
+    builds.push(...(yield* buildPlugins(targets, { sources: yield* m.sources, all, fetch: options.fetch, collectionRoot: collectionRoot(m), ...(options.leave && { leave: options.leave }) })))
+  }
+  // A plugin in two collections is built once, from the first (as it is read).
+  const seen = new Set<string>()
+  return builds.filter((b) => (seen.has(b.plugin) ? false : (seen.add(b.plugin), true)))
 })
 
 /** Puts each complete build in the cache, at builds/<plugin>/<key> (kept when already there). */

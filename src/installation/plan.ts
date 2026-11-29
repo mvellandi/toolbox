@@ -19,7 +19,7 @@ import { NAME_RE } from "../packages/formats.ts"
 import { inspect } from "../packages/inspect.ts"
 import { errors as problemErrors, render } from "../packages/problem.ts"
 import { serverId, Store } from "../store/store.ts"
-import type { StoreApi } from "../store/store.ts"
+import type { ItemKind, StoreApi } from "../store/store.ts"
 import type { Op } from "./journal.ts"
 import { wouldChange } from "./journal.ts"
 import type { Pin } from "./pin.ts"
@@ -338,6 +338,23 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   for (const t of want.toolboxes) if (!(yield* store.hasToolbox(t))) return yield* fail(refuse(`unknown toolbox: ${t} (see \`tbx list\`)`))
   const names: Array<string> = []
   for (const t of want.toolboxes) for (const p of (yield* store.toolbox(t)).plugins) if (!names.includes(p)) names.push(p)
+  // With several collections, a name in two of them is not picked silently: an update upstream
+  // could otherwise switch what a project gets.
+  if (store.members.length > 1) {
+    const ambiguous: Array<string> = []
+    const owners = Effect.fnUntraced(function*(kind: ItemKind, name: string) {
+      const out: Array<string> = []
+      for (const m of store.members) if (Option.isSome(yield* m.memberOf(kind, name))) out.push(m.root)
+      return out
+    })
+    for (const [kind, ns] of [["toolbox", want.toolboxes], ["plugin", names], ["server", want.servers]] as const) {
+      for (const n of ns) {
+        const o = yield* owners(kind, n)
+        if (o.length > 1) ambiguous.push(`${kind} ${n}: ${o.join(" and ")}`)
+      }
+    }
+    if (ambiguous.length) return yield* fail(refuse(`these names are in more than one listed collection, so tbx will not choose:\n  ${ambiguous.join("\n  ")}\nRename one of each (\`tbx check\` lists them); nothing was changed.`))
+  }
   const plugins: Array<LoadedPlugin> = []
   const holders = new Map<string, StoreApi>()
   for (const n of names) {
@@ -529,6 +546,8 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
 
   // What the agents read: the manifest, and the AGENTS.md section.
   const installed = plugins.length > 0 || want.servers.length > 0
+  // A receipt also records a selection where everything was left out, so `status` can say why offline.
+  const recorded = installed || Boolean(o.leftOut?.length || o.notInstalled?.length || review.length)
   const textOps: Array<Op> = []
   if (installed) {
     const contents = yield* toolboxContents(want.toolboxes, names.filter((n) => !o.skip?.has(n)), want.servers, o.leave)
@@ -546,7 +565,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const dataOps: Array<Op> = dataDirs.filter((rel) => !exists(at(rel))).map((rel) => ({ kind: "put", path: at(rel), content: { kind: "tree", folder: [] }, label: rel }))
 
   // Folders tbx creates now, and those it created before and no longer needs (removed when empty).
-  const writes = [...wantedPaths, ...dataDirs, ...[...createdFiles], ...(installed ? [MANIFEST, RECEIPT] : [])]
+  const writes = [...wantedPaths, ...dataDirs, ...[...createdFiles], ...(installed ? [MANIFEST] : []), ...(recorded ? [RECEIPT] : [])]
   const createdDirs = new Set(owned.createdDirs.filter((d) => exists(at(d))))
   // A data folder tbx creates is its own (removed when the plugin goes, if empty: runtime data stays).
   for (const d of dataDirs) if (!exists(at(d))) createdDirs.add(d)
@@ -604,9 +623,9 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     servers: Object.fromEntries(want.servers.map((id) => [id, pending[id] ? { pending: pending[id]! } : {}])),
     owned: { paths: wantedPaths, createdFiles: [...createdFiles].sort(), createdDirs: [...createdDirs].sort(), mcp },
     skipped,
-    ...(installed && o.leftOut?.length && { leftOut: o.leftOut.map((l) => ({ plugin: l.plugin, to: l.to, source: l.source, access: l.access, reason: l.reason })) }),
-    ...(installed && o.notInstalled?.length && { notInstalled: [...o.notInstalled] }),
-    ...(installed && review.length && { needsReview: review })
+    ...(recorded && o.leftOut?.length && { leftOut: o.leftOut.map((l) => ({ plugin: l.plugin, to: l.to, source: l.source, access: l.access, reason: l.reason })) }),
+    ...(recorded && o.notInstalled?.length && { notInstalled: [...o.notInstalled] }),
+    ...(recorded && review.length && { needsReview: review })
   }
   const ops: Array<Op> = [...removals, ...trees, ...dataOps, ...mcpOps, ...textOps, ...gitOps, ...trust]
   const canonical = (v: unknown): string =>
@@ -620,7 +639,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     const hits = runningAgents(project)
     if (hits.length) return yield* fail(refuse(`agent processes are running in this project:\n  ${hits.join("\n  ")}\nStop them, or use --force.`))
   }
-  const receipt: Receipt | undefined = installed ? { ...receiptBase, installedAt: new Date().toISOString() } : undefined
+  const receipt: Receipt | undefined = recorded ? { ...receiptBase, installedAt: new Date().toISOString() } : undefined
   const receiptOp: Op = { kind: "put", path: at(RECEIPT), content: receipt ? { kind: "file", data: enc.encode(json(receipt)) } : { kind: "absent" }, label: "receipt" }
   // Empty folders go after the receipt, which may be the last file in them.
   return { ops: [...ops, receiptOp, ...rmdirOps], receipt, changed: true, warnings, skipped, pending, review } satisfies Plan

@@ -105,6 +105,10 @@ test("access: an install leaves out what is unavailable, says how to get it, and
   const secret = run(["use", "secret", "--project", m.project, "--no-trust"])
   assert.equal(secret.status, 0, secret.stderr)
   assert.match(secret.stdout, /Toolbox secret: nothing in it is available\./)
+  // The receipt stays, so status can say why offline.
+  const kept = JSON.parse(fs.readFileSync(path.join(m.project, ".agents/toolbox.receipt.json"), "utf8")) as { toolboxes: Array<string>; plugins: Array<unknown>; leftOut: Array<unknown> }
+  assert.deepEqual([kept.toolboxes, kept.plugins.length, kept.leftOut.length], [["secret"], 0, 1])
+  assert.match(tbx(["status", "--project", m.project], m.env).stdout, /left out: 1 private part from diary/)
 })
 
 test("access: list shows each toolbox's access and what is unavailable; check is not troubled by it", () => {
@@ -168,4 +172,39 @@ test("access: a plugin whose remaining skills link to a part left out is not ins
   const receipt = JSON.parse(fs.readFileSync(path.join(m.project, ".agents/toolbox.receipt.json"), "utf8")) as { plugins: Array<{ name: string }>; notInstalled: Array<{ plugin: string }> }
   assert.deepEqual(receipt.plugins.map((p) => p.name), ["words"])
   assert.deepEqual(receipt.notInstalled.map((n) => n.plugin), ["journal"])
+})
+
+test("access: a cached plugin is checked again when a skill it links to in another plugin becomes unavailable", () => {
+  const store = collection()
+  const m = machine("tbx-access-cached-")
+  const run = (args: Array<string>) => tbx([...args, "--store", store], m.env)
+  const diary = path.join(path.dirname(store), "diary2")
+  execFileSync("git", ["init", "-q", "-b", "main", diary], { env: GIT_ENV })
+  write(diary, {
+    "skills/entry/SKILL.md": "---\nname: entry\ndescription: Entries.\n---\n\nSee ../week/SKILL.md\n",
+    "skills/week/SKILL.md": "---\nname: week\ndescription: Weeks.\n---\n"
+  })
+  execFileSync("git", ["-C", diary, "add", "-A"], { env: GIT_ENV })
+  execFileSync("git", ["-C", diary, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "v1"], { env: GIT_ENV })
+  const commit = execFileSync("git", ["-C", diary, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, Record<string, unknown>> }
+  sources.sources.diary = { url: `file://${diary}`, access: "private" }
+  const weekly = (revision: string) => ({ parts: [{ source: "diary", path: "skills/week", to: "skills/week", revision }] })
+  write(store, {
+    "sources.json": sources,
+    "plugins/journal/recipe.json": { parts: [{ source: "diary", path: "skills/entry", to: "skills/entry", revision: commit }] },
+    "plugins/weekly/plugin.json": { $schema: PLUGIN_SCHEMA, name: "weekly", version: "0.1.0" },
+    "plugins/weekly/recipe.json": weekly(commit),
+    "toolboxes/notes.json": { name: "notes", plugins: ["journal", "weekly"] }
+  })
+  assert.equal(run(["source", "fetch", "diary"]).status, 0)
+  const first = run(["use", "notes", "--project", m.project, "--no-trust"])
+  assert.equal(first.status, 0, first.stderr)
+  assert.doesNotMatch(first.stdout, /not installed/)
+
+  // weekly's skill is no longer available; journal's build (cached, unchanged key) links to it.
+  write(store, { "plugins/weekly/recipe.json": weekly(NEVER) })
+  const again = run(["sync", "--project", m.project, "--no-trust"])
+  assert.equal(again.status, 0, again.stderr)
+  assert.match(again.stdout, /Plugin journal was not installed: it needs parts that were left out \(skills\/entry\/SKILL\.md links to weekly\/week\)\./)
 })

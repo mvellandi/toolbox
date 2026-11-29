@@ -2,7 +2,7 @@
 // (create, add-plugin, remove-plugin).
 import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
-import { Git } from "../acquisition/git.ts"
+import { Git, originIs } from "../acquisition/git.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import { checkCollection } from "../curation/check.ts"
 import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
@@ -133,7 +133,18 @@ export const importCommand = Command.make(
       // An existing source keeps its collection; a new one goes where --in says, else to the first one the user edits.
       const u = found.store.value
       const plugin = Option.getOrElse(into, () => defaultInto(label.id, paths, files))
-      s = label.known ? yield* holderOf(u, label.id, plugin) : yield* inStore(u, targetCollection(inName))
+      if (label.known) s = yield* holderOf(u, label.id, plugin)
+      else {
+        // A new source goes where the plugin it feeds is; --in must agree with that.
+        const owner = yield* u.memberOf("plugin", plugin)
+        if (Option.isSome(owner)) {
+          if (Option.isSome(inName)) {
+            const named = yield* inStore(u, targetCollection(inName))
+            if (named.root !== owner.value.root) return yield* new ImportRefused({ reason: `plugin ${plugin} is in ${owner.value.root}, not in ${named.root}: import into it there (leave out --in), or name a new plugin` })
+          }
+          s = yield* inStore(u, collectionFor("plugin", plugin))
+        } else s = yield* inStore(u, targetCollection(inName))
+      }
     } else {
       if (!found.tried || found.tried === "no location given") return yield* new ImportRefused({ reason: "no place for a new collection: pass --store <folder>, or set HOME" })
       yield* initCollection(found.tried, "Toolboxes")
@@ -159,6 +170,7 @@ export const importCommand = Command.make(
       yield* inStore(s, write([{ path: "sources.json", data: `${JSON.stringify(withSchema("sources", { sources }), null, 2)}\n` }]))
       // The probe is this source's cache now.
       const cache = path.join(path.dirname(p.repo), `${label.id}.git`)
+      if ((yield* fs.exists(cache)) && !(yield* originIs(cache, url).pipe(Effect.orElseSucceed(() => false)))) yield* fs.remove(cache, { recursive: true })
       if (!(yield* fs.exists(cache))) yield* fs.rename(p.repo, cache)
       yield* Console.log(`Added source ${label.id} (${Option.match(license, { onNone: () => "license unknown: nothing recorded", onSome: (l) => `${l.license}, from ${l.from}` })}${Option.isSome(access) ? `, ${access.value}` : ""}).`)
     }
@@ -199,6 +211,14 @@ export const moveCommand = Command.make(
     const target = yield* (yield* Store).memberOf("plugin", into)
     if (Option.isSome(target) && target.value.root !== m.root) return yield* new ImportRefused({ reason: `${into} is in ${target.value.root}, ${plugin} in ${m.root}: skills move only within one collection` })
     const r = yield* inCollection(m)(moveSkills(plugin, skills, into, description, !offline))
+    // An emptied plugin is removed, with its entries in this collection's toolboxes; another collection's toolbox would be left pointing at nothing.
+    if (r.emptied) {
+      const users: Array<string> = []
+      for (const other of (yield* Store).members.filter((x) => x.root !== m.root)) {
+        for (const t of yield* other.toolboxNames) if ((yield* other.toolbox(t)).plugins.includes(plugin)) users.push(`${t} (${other.root})`)
+      }
+      if (users.length) return yield* new ImportRefused({ reason: `moving every skill out removes ${plugin}, which toolboxes in another collection use: ${users.join(", ")}. Remove it from them first (\`tbx remove-plugin\`); nothing was changed.` })
+    }
     yield* applyWrites(m.root, r.writes)
     yield* Console.log(`${into} ${r.created ? "0.1.0 (new)" : r.version(into)}: moved in ${skills.join(", ")}.`)
     yield* Console.log(r.emptied ? `${plugin} is empty and was removed.` : `${plugin} ${r.version(plugin)}: ${r.left} skills left.`)

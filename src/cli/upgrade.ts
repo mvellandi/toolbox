@@ -6,7 +6,8 @@ import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cachedSource } from "../acquisition/cache.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { Git, objectId, pullFastForward } from "../acquisition/git.ts"
+import { Git, objectId, pullFastForward, unreadable } from "../acquisition/git.ts"
+import { fetchMissingFollowed } from "./collection.ts"
 import { refreshNpm } from "../acquisition/npm.ts"
 import { describe } from "../curation/build.ts"
 import { EditRefused, sourceHead } from "../curation/edit.ts"
@@ -32,17 +33,22 @@ const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>) {
   return failures
 })
 
+/** Followed collections `update` could not download before reading (set by its wrapper). */
+let downloadFailures: ReadonlyArray<string> = []
+
 export const update = Command.make(
   "update",
   { json, store },
   Effect.fn("update")(function*({ json }) {
     const s = yield* Store
-    // Followed collections first: they may bring new sources.
+    // Followed collections first: they may bring new sources. (Missing ones were downloaded before the collections were read.)
+    const followed: Array<{ url: string; updated: boolean; error?: string }> = downloadFailures.map((error) => ({ url: error.replace(/^cannot (?:read|fetch) (\S+?):.*$/s, "$1"), updated: false, error }))
     for (const m of s.members.filter((x) => x.followed)) {
       const url = Option.match(m.from, { onNone: () => m.root, onSome: (f) => f.url })
-      const r = yield* pullFastForward(m.root).pipe(Effect.as("updated"), Effect.catchTag("FetchFailed", (e) => Effect.succeed(`not updated: ${e.reason}`)))
-      if (!json) yield* Console.log(`Followed collection ${url}: ${r}.`)
+      const error = yield* pullFastForward(m.root).pipe(Effect.as(undefined), Effect.catchTag("FetchFailed", (e) => Effect.succeed(unreadable(url, e.reason))))
+      followed.push({ url, updated: !error, ...(error && { error }) })
     }
+    if (!json) for (const f of followed) yield* Console.log(`Followed collection ${f.url}: ${f.updated ? "updated" : `not updated: ${f.error}`}.`)
     const ids = Object.keys(yield* s.sources)
     const failures = yield* fetchSources(ids)
     yield* prefetchFollowed()
@@ -53,13 +59,22 @@ export const update = Command.make(
     const rows = []
     for (const m of own) rows.push({ collection: m.root, rows: yield* inCollection(m)(outdatedRows()) })
     if (json) {
-      yield* Console.log(JSON.stringify(own.length === 1 ? rows[0]!.rows : rows, null, 2))
+      const out = own.length === 1 ? rows[0]!.rows : rows
+      yield* Console.log(JSON.stringify(followed.length ? { followed, outdated: out } : out, null, 2))
     } else {
       yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
       for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
       for (const r of rows) yield* Console.log(`${own.length > 1 ? `${r.collection}: ` : ""}${summary(r.rows)}`)
     }
-  }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
+    const stale = followed.filter((f) => !f.updated)
+    if (stale.length) return yield* new EditRefused({ reason: `${stale.length} followed collection(s) could not be updated (see above)` })
+  }, (effect, input) =>
+    // A followed collection the cache lacks is downloaded before the collections are read.
+    fetchMissingFollowed.pipe(
+      Effect.tap((f) => Effect.sync(() => (downloadFailures = f))),
+      Effect.provide(Git.layer),
+      Effect.flatMap(() => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
+    ))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
 
 type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
@@ -369,11 +384,16 @@ export const upgrade = Command.make(
   Effect.fn("upgrade")(function*(input) {
     // Each collection the user edits, in turn; named plugins and servers in the collection that holds them.
     const u = yield* Store
-    if (u.members.length === 1) return yield* upgradeIn(input)
+    const followedUrl = (m: typeof u) => Option.match(m.from, { onNone: () => m.root, onSome: (f) => f.url })
+    if (u.members.length === 1) {
+      if (u.followed) return yield* new EditRefused({ reason: `this collection is one you follow (${followedUrl(u)}): it changes upstream, and \`tbx update\` brings the changes` })
+      return yield* upgradeIn(input)
+    }
     const holders = new Map<string, Array<string>>()
     for (const n of input.names) {
       const m = Option.getOrUndefined(yield* u.memberOf("plugin", n)) ?? Option.getOrUndefined(yield* u.memberOf("server", n))
       if (!m) return yield* new EditRefused({ reason: `${n} is neither a plugin with a recipe nor a pinned server in a listed collection` })
+      if (m.followed) return yield* new EditRefused({ reason: `${n} is in a collection you follow (${followedUrl(m)}): it changes upstream, and \`tbx update\` brings the changes` })
       holders.set(m.root, [...(holders.get(m.root) ?? []), n])
     }
     for (const m of u.members.filter((x) => !x.followed)) {

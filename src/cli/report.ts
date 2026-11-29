@@ -142,8 +142,10 @@ export const report = Command.make(
       else {
         let vars: Array<string> = []
         if (o.project) {
+          // The collection that defines the server, when several are listed.
+          const holder = s ? Option.getOrElse(yield* s.memberOf("server", name).pipe(Effect.orElseSucceed(() => Option.none())), () => s) : undefined
           try {
-            vars = Object.keys((JSON.parse(fs.readFileSync(path.join(s?.root ?? "", "servers", `${name}.json`), "utf8")) as { env?: Record<string, string> }).env ?? {})
+            vars = Object.keys((JSON.parse(fs.readFileSync(path.join(holder?.root ?? "", "servers", `${name}.json`), "utf8")) as { env?: Record<string, string> }).env ?? {})
           } catch {
             vars = []
           }

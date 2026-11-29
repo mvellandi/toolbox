@@ -8,7 +8,10 @@ import { Argument, Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
 import { Git } from "../acquisition/git.ts"
 import { leftOutLines, unavailableParts } from "../curation/availability.ts"
-import { buildPlugins, cacheBuilds } from "../curation/build.ts"
+import { readDiskFolder } from "../acquisition/folder.ts"
+import { builtLinks } from "../curation/adjust.ts"
+import { buildInCollections, cacheBuilds } from "../curation/build.ts"
+import { lastSegment } from "../store/recipe.ts"
 import { errors, render } from "../packages/problem.ts"
 import { ProjectMissing } from "../installation/errors.ts"
 import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installation/journal.ts"
@@ -23,7 +26,7 @@ import { emptyHarness } from "../installation/receipt.ts"
 import { approveServer, pluginServerDigest, runsBundledCode, serverDigest, serverSummary } from "../installation/server-review.ts"
 import { digest } from "../acquisition/folder.ts"
 import { statusLines } from "../installation/status.ts"
-import { adapterRoots, Store } from "../store/store.ts"
+import { Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
 
 const force = Flag.Boolean("force").pipe(Flag.withDescription("Go on although agent processes run in the project"), Flag.withDefault(false))
@@ -85,7 +88,7 @@ const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<strin
   }
   const broken: Array<{ plugin: string; reason: string }> = []
   if (missing.length) {
-    const builds = yield* buildPlugins(all.filter((r) => missing.includes(r.plugin)), { sources: yield* s.sources, all, fetch, collectionRoot: yield* adapterRoots(s), leave })
+    const builds = yield* buildInCollections(s, missing, { fetch, leave })
     yield* cacheBuilds(builds)
     for (const b of builds) if (b.broken) broken.push({ plugin: b.plugin, reason: b.broken })
     const blocked = builds.filter((b) => !b.folder && !b.broken)
@@ -98,6 +101,19 @@ const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<strin
     }
     const built = builds.filter((b) => b.folder).map((b) => b.plugin)
     if (built.length) yield* Console.log(`Built ${built.join(", ")}.`)
+  }
+  // A cached build was checked when it was made; what is left out now may be what it links to.
+  const leftSkills = new Set([...leave].flatMap(([p, tos]) => [...tos].filter((t) => t.startsWith("skills/")).map((t) => `${p}/${lastSegment(t)}`)))
+  if (leftSkills.size) {
+    for (const n of names) {
+      if (skip.has(n) || missing.includes(n) || broken.some((b) => b.plugin === n) || !all.some((r) => r.plugin === n)) continue
+      const dir = yield* s.contentsDir(n, leave.get(n)).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+      if (Option.isNone(dir)) continue
+      const dangling = (yield* readDiskFolder(dir.value)).filter((e) => e.mode !== "link" && e.path.endsWith(".md")).flatMap((e) =>
+        builtLinks(new TextDecoder().decode(e.data), n).filter(([p, k]) => leftSkills.has(`${p}/${k}`)).map(([p, k]) => `${e.path} links to ${p === n ? "" : `${p}/`}${k}`)
+      )
+      if (dangling.length) broken.push({ plugin: n, reason: `it needs parts that were left out (${[...new Set(dangling)].join("; ")})` })
+    }
   }
   for (const b of broken) skip.add(b.plugin)
   const emptyToolboxes: Array<string> = []

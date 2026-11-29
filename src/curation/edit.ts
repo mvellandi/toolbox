@@ -7,7 +7,7 @@ import { loadAdapter } from "../acquisition/adapter.ts"
 import { cacheDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { clone, fetchBranches, objectId, resolveCommit } from "../acquisition/git.ts"
+import { clone, fetchBranches, objectId, originIs, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Follows, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { inspect, pluginParts, subfolder } from "../packages/inspect.ts"
@@ -41,7 +41,13 @@ export const sourceHead = Effect.fnUntraced(function*(id: string, fetch: boolean
   const src = (yield* store.sources)[id]
   if (!src) return yield* refuse(`unknown source: ${id} (see sources.json)`)
   const repo = path.join(yield* cacheDir, src.api ? `${id}.snapshots` : `${id}.git`)
-  const present = yield* fs.exists(repo)
+  let present = yield* fs.exists(repo)
+  // A cache of another repository under this id is not this source's: replaced when fetching.
+  if (present && src.url && !(yield* originIs(repo, src.url).pipe(Effect.orElseSucceed(() => false)))) {
+    if (!fetch) return yield* refuse(`${id}: the cached copy is of another repository; fetch it again (without --offline)`)
+    yield* fs.remove(repo, { recursive: true })
+    present = false
+  }
   if (src.api) {
     if (fetch) {
       const adapter = yield* loadAdapter(src.api, collectionRoot(Option.getOrElse(yield* store.memberOf("source", id), () => store)))

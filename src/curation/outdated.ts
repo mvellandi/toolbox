@@ -219,7 +219,8 @@ export const installers = Effect.gen(function*() {
   const out: Array<{ source: string; package: string; version: string }> = []
   for (const [id, src] of Object.entries(yield* store.sources)) {
     if (!src.api) continue
-    const adapter = yield* loadAdapter(src.api, collectionRoot(store)).pipe(Effect.option)
+    const holder = Option.getOrElse(yield* store.memberOf("source", id), () => store)
+    const adapter = yield* loadAdapter(src.api, collectionRoot(holder)).pipe(Effect.option)
     const inst = Option.getOrUndefined(adapter)?.adapter.installer
     if (inst) out.push({ source: id, package: inst.package, version: inst.version })
   }

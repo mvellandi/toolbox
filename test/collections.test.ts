@@ -151,3 +151,93 @@ test("a collection tbx cannot read says so; import takes a local git folder and 
   assert.equal(copy.status, 0, copy.stderr)
   assert.match(copy.stdout, /Copied collection Plain to .*toolbox-collection/)
 })
+
+test("review fixes: import follows the plugin's collection, ambiguous names stop an install, a move keeps other collections' toolboxes whole", () => {
+  const { store: shared } = storeFixture(undefined, "tbx-fixes-")
+  const m = machine("tbx-fixes-machine-")
+  const mine = personal(m.root)
+  m.config({ collections: [mine, shared] })
+  const run = (args: Array<string>) => tbx(args, m.env)
+
+  // A new source for a plugin of the second collection goes into that collection.
+  const extra = path.join(m.root, "extra")
+  git(m.root, ["init", "-q", "-b", "main", extra])
+  git(extra, ["config", "uploadpack.allowFilter", "true"])
+  write(extra, { "skills/gamma/SKILL.md": "---\nname: gamma\ndescription: Gamma.\n---\n" })
+  git(extra, ["add", "-A"])
+  execFileSync("git", ["-C", extra, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "v1"], { env: GIT_ENV })
+  assert.match(run(["import", `file://${extra}`, "skills/gamma", "--into", "words", "--in", "personal"]).stderr, /plugin words is in .*, not in .*personal: import into it there/)
+  const imported = run(["import", `file://${extra}`, "skills/gamma", "--into", "words"])
+  assert.equal(imported.status, 0, imported.stderr)
+  assert.ok("extra" in (JSON.parse(fs.readFileSync(path.join(shared, "sources.json"), "utf8")) as { sources: object }).sources)
+  assert.deepEqual((JSON.parse(fs.readFileSync(path.join(mine, "sources.json"), "utf8")) as { sources: object }).sources, {})
+  assert.equal(fs.existsSync(path.join(mine, "plugins/words")), false)
+
+  // Moving every skill out of words would remove it; mine (in the other collection) uses it.
+  const move = run(["move", "words", "edit", "voice", "gamma", "--into", "elsewhere"])
+  assert.notEqual(move.status, 0)
+  assert.match(move.stderr, /moving every skill out removes words, which toolboxes in another collection use: mine \(/)
+  assert.ok(fs.existsSync(path.join(shared, "plugins/words/recipe.json")))
+
+  // A name in both collections: the install refuses and changes nothing.
+  write(mine, { "toolboxes/writing.json": { name: "writing", plugins: ["notes"] } })
+  const use = run(["use", "writing", "--project", m.project, "--no-trust"])
+  assert.notEqual(use.status, 0)
+  assert.match(use.stderr, /these names are in more than one listed collection, so tbx will not choose:\n {2}toolbox writing: .* and /)
+  assert.equal(fs.existsSync(path.join(m.project, ".agents")), false)
+})
+
+test("review fixes: a followed collection is never upgraded; a config alone is enough for update; failures show in JSON and the exit code", () => {
+  const { store: shared } = storeFixture(undefined, "tbx-follow-fixes-")
+  git(path.dirname(shared), ["init", "-q", "-b", "main", shared])
+  git(shared, ["add", "-A"])
+  execFileSync("git", ["-C", shared, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "v1"], { env: GIT_ENV })
+  const m = machine("tbx-follow-fixes-machine-")
+  const run = (args: Array<string>) => tbx(args, m.env)
+  const url = `file://${shared}`
+  m.config({ collections: [url] })
+
+  // Listed but not downloaded: update downloads it.
+  assert.match(run(["list"]).stderr, /not downloaded yet: run `tbx update`/)
+  const update = run(["update"])
+  assert.equal(update.status, 0, update.stderr)
+  assert.match(update.stderr, /Downloaded followed collection file:\/\//)
+  assert.match(run(["list"]).stdout, /^writing\t/m)
+
+  // Never upgraded here, alone or with others.
+  assert.match(run(["upgrade", "words"]).stderr, /this collection is one you follow \(file:\/\/.*\): it changes upstream/)
+  const mine = personal(m.root)
+  m.config({ collections: [mine, url] })
+  assert.match(run(["upgrade", "words"]).stderr, /words is in a collection you follow \(file:\/\/.*\): it changes upstream/)
+
+  // The origin goes away: update says so in JSON and fails.
+  fs.renameSync(shared, `${shared}-gone`)
+  const offline = run(["update", "--json"])
+  assert.notEqual(offline.status, 0)
+  const out = JSON.parse(offline.stdout) as { followed: Array<{ url: string; updated: boolean; error?: string }> }
+  assert.deepEqual(out.followed.map((f) => [f.url, f.updated]), [[url, false]])
+  assert.match(out.followed[0]!.error ?? "", /cannot read file:\/\//)
+})
+
+test("review fixes: a source id that now names another repository is fetched again, not read from the old cache", () => {
+  const { store } = storeFixture(undefined, "tbx-reuse-")
+  const m = machine("tbx-reuse-machine-")
+  const run = (args: Array<string>) => tbx([...args, "--store", store], m.env)
+  assert.equal(run(["build", "words"]).status, 0)
+  const other = path.join(m.root, "other")
+  git(m.root, ["init", "-q", "-b", "main", other])
+  git(other, ["config", "uploadpack.allowFilter", "true"])
+  git(other, ["config", "uploadpack.allowAnySHA1InWant", "true"])
+  write(other, { "skills/edit/SKILL.md": "---\nname: edit\ndescription: Other edit.\n---\n", "skills/speak/SKILL.md": "---\nname: speak\ndescription: Other speak.\n---\n" })
+  git(other, ["add", "-A"])
+  execFileSync("git", ["-C", other, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "o1"], { env: GIT_ENV })
+  const commit = git(other, ["rev-parse", "HEAD"])
+  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, { url: string }> }
+  sources.sources.wordsmith!.url = `file://${other}`
+  const recipe = JSON.parse(fs.readFileSync(path.join(store, "plugins/words/recipe.json"), "utf8")) as { parts: Array<Record<string, unknown>> }
+  for (const p of recipe.parts) (p.revision = commit, delete p.input, delete p.output)
+  write(store, { "sources.json": sources, "plugins/words/recipe.json": recipe })
+  const rebuilt = run(["build", "words"])
+  assert.equal(rebuilt.status, 0, rebuilt.stdout + rebuilt.stderr)
+  assert.equal(git(path.join(m.env.HOME, ".cache/toolbox-sources/wordsmith.git"), ["config", "--get", "remote.origin.url"]), `file://${other}`)
+})

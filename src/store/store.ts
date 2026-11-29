@@ -2,7 +2,7 @@
 // `toolboxes/`, `plugins/<name>/{plugin.json, recipe.json}`; a plugin's contents are its build in
 // the cache, or the plugin folder itself for an authored plugin (no recipe).
 import { createHash } from "node:crypto"
-import { Config, Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
+import { Config, Console, Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { buildsDir } from "../acquisition/cache.ts"
 import { FormatUnsupported, PluginNotBuilt, StoreFileInvalid, StoreNotFound, UnknownToolbox } from "./errors.ts"
 import { frontmatter } from "./frontmatter.ts"
@@ -131,7 +131,11 @@ export class Store extends Context.Service<Store, StoreApi>()("toolbox/store/Sto
             const url = Option.isSome(named) ? named.value.url : /^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(entry) ? entry : undefined
             if (url) {
               const dir = followedDir(builds, path, url)
-              if (!(yield* exists(path.join(dir, COLLECTION_FILE)))) return yield* new StoreNotFound({ tried: `${entry} (followed, not fetched yet: run \`tbx update\`)` })
+              // Not downloaded yet: the others are read; `tbx update` downloads it.
+              if (!(yield* exists(path.join(dir, COLLECTION_FILE)))) {
+                yield* Console.error(`warning: ${entry} is not downloaded yet; run \`tbx update\``)
+                continue
+              }
               members.push(yield* open(dir, Option.some(url)))
             } else {
               const dir = path.resolve(expand(entry))
@@ -139,6 +143,7 @@ export class Store extends Context.Service<Store, StoreApi>()("toolbox/store/Sto
               members.push(yield* open(dir, Option.none()))
             }
           }
+          if (!members.length) return yield* new StoreNotFound({ tried: `${list.join(", ")} (followed, not downloaded yet: run \`tbx update\`)` })
           return members.length === 1 ? members[0]! : unionStore(members)
         }
         const configured = typeof config.collection === "string" ? expand(config.collection) : undefined
@@ -275,8 +280,9 @@ const has = (m: StoreApi, kind: ItemKind, name: string): Effect.Effect<boolean, 
 
 /**
  * Several collections read as one (docs/design/sharing-collections.md, F2): each item comes from
- * the first collection that has it. `root`, `id` and `from` are the first collection's; commands
- * that change an item use `memberOf` to work in the collection that holds it.
+ * the first collection that has it. `root`, `id` and `from` are the first collection's, for
+ * messages and the receipt only: never write to `root` of a union. Commands that change an item
+ * find its collection with `memberOf` (`collectionFor` in src/cli/shared.ts) and write there.
  */
 function unionStore(members: ReadonlyArray<StoreApi>): StoreApi {
   const primary = members[0]!
@@ -345,10 +351,3 @@ function unionStore(members: ReadonlyArray<StoreApi>): StoreApi {
  * imported collection, whose adapters are never used: an adapter decides where a token goes.
  */
 export const collectionRoot = (s: StoreApi) => (Option.isSome(s.from) ? Option.none<string>() : Option.some(s.root))
-
-/** For a build across collections: the adapters' folder of the collection that holds each source. */
-export const adapterRoots = Effect.fnUntraced(function*(s: StoreApi) {
-  const roots = new Map<string, Option.Option<string>>()
-  for (const m of [...s.members].reverse()) for (const id of Object.keys(yield* m.sources)) roots.set(id, collectionRoot(m))
-  return (source: string) => roots.get(source) ?? collectionRoot(s)
-})

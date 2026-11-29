@@ -75,6 +75,12 @@ export const resolveCommit = Effect.fnUntraced(function*(repo: string, rev: stri
   return r.exitCode === 0 ? Option.some(r.stdout.trim()) : Option.none<string>()
 })
 
+/** Whether a cached clone was made from `url`: a source id can name another repository later. */
+export const originIs = Effect.fnUntraced(function*(repo: string, url: string) {
+  const r = yield* (yield* Git).run(repo, ["config", "--get", "remote.origin.url"])
+  return r.exitCode === 0 && r.stdout.trim() === url
+})
+
 /** The object id of `<commit>:<path>` (a tree or a blob), or None when the path does not exist there. */
 export const objectId = Effect.fnUntraced(function*(repo: string, commit: string, path: string) {
   const r = yield* (yield* Git).run(repo, ["rev-parse", "--verify", "--quiet", `${commit}:${path}`])

@@ -195,11 +195,12 @@ The config (`$XDG_CONFIG_HOME/toolbox/config.json`) lists the collections tbx re
 ### F2. Reading them together
 
 - **One union.** `list`, `skills`, `use`, `sync`, `status`, `doctor` and `report` see the union of every listed collection.
-- **Unique names.** Toolbox, plugin, project server and source names must be unique across the list. `check` reports a clash as an error that names both collections. On a clash, the first collection in the list wins.
+- **Unique names.** Toolbox, plugin, project server and source names must be unique across the list. `check` reports a clash as an error that names both collections. Listing reads the first collection that has a name, but `use` and `sync` refuse a toolbox, plugin or server that is in two collections, so an update upstream can never switch what a project gets.
 - **Toolboxes can reach across.** A toolbox may name plugins from any listed collection; for example, a private toolbox can combine `mp` with the public `engineering`. `check` reports a plugin that none of them has.
 - **Per-collection rules stay with their collection:**
   - a collection's own adapters are used only for its own sources (and never for a followed or copied one);
-  - approvals of MCP servers are recorded per collection;
+  - approvals of MCP servers are recorded per origin, meaning the URL followed or copied from, not the collection's own id, which its publisher chooses. A plugin server that runs the plugin's own code is approved together with that code;
+  - each recipe is built with its own collection's sources and recipes, the same build that collection would make alone;
   - a server's catalog review is read from the collection that defines it.
 - **The receipt** records the collections an install read (`collections: [{ id, root }]`) and, per plugin, the collection it came from.
 
@@ -220,6 +221,20 @@ The config (`$XDG_CONFIG_HOME/toolbox/config.json`) lists the collections tbx re
 - **`tbx collection remove`** and **`tbx collection list`** manage the list.
 - **`tbx import <name | url | folder>`** still makes an editable copy (section B), and also accepts a local folder that is a git repository.
 - **A collection tbx cannot read** gets a clear message instead of git's: "cannot read <url>: it is private, or you have no access. Ask its owner for access, or use a local folder." A local folder never has this problem.
+
+### F4b. After the review (2026-11-29, Astra; kept in the private collection)
+
+- **Names and paths from a collection are checked when it is read:** source ids, recipe `path` and `to`, toolbox plugin names. A folder write refuses an entry outside the folder, or one below a link.
+- **Git URLs:** only https, ssh and file, through `GIT_ALLOW_PROTOCOL`. URLs are checked at the clone, and `--` ends the options.
+- **`report --skill` friction notes** go to tbx's state folder, never into a collection.
+- **Followed collections:**
+  - `upgrade` refuses to change one;
+  - a followed collection listed but not downloaded is skipped with a warning, and `tbx update` downloads it first;
+  - refresh failures show in `--json` and make `update` fail.
+- **`import`** puts a new source where the plugin it feeds is, and refuses a contradictory `--in`.
+- **`move`** refuses to empty a plugin that another collection's toolbox uses.
+- **The source cache** is reused only when its origin URL matches the source's.
+- **Left-out parts:** the link check also covers cached builds. A receipt is kept when everything was left out.
 
 ### F5. Order of work
 

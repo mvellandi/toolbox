@@ -68,6 +68,31 @@ const isUrl = (s: string) => /^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(s)
 /** What one listed collection is: a folder of the user's, or a followed URL. */
 const describeMember = (m: StoreApi) => (m.followed ? `followed: ${Option.match(m.from, { onNone: () => m.root, onSome: (f) => f.url })}` : tilde(m.root))
 
+/**
+ * Downloads the followed collections the config lists but the cache lacks (`tbx update` runs it
+ * first, so a fresh machine with a config alone can start). Messages go to stderr.
+ */
+export const fetchMissingFollowed = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const { list } = yield* readConfig
+  const builds = yield* buildsDir
+  const failures: Array<string> = []
+  for (const entry of list) {
+    const named = /[/:~]/.test(entry) || entry.startsWith(".") ? Option.none<{ url: string }>() : yield* collectionName(entry)
+    const url = Option.isSome(named) ? named.value.url : isUrl(entry) ? entry : undefined
+    if (!url) continue
+    const dir = followedDir(builds, path, url)
+    if (yield* fs.exists(path.join(dir, COLLECTION_FILE))) continue
+    yield* fs.remove(dir, { recursive: true }).pipe(Effect.ignore)
+    yield* fs.makeDirectory(path.dirname(dir), { recursive: true })
+    const r = yield* cloneWorking(url, dir).pipe(Effect.as(undefined), Effect.catchTag("FetchFailed", (e) => Effect.succeed(unreadable(url, e.reason))))
+    if (r) failures.push(r)
+    else yield* Console.error(`Downloaded followed collection ${entry}.`)
+  }
+  return failures
+})
+
 const add = Command.make(
   "add",
   { target: Argument.String("folder-url-or-name").pipe(Argument.withDescription("A collection folder of yours, or a git URL or collection name (such as tbx) to follow")) },

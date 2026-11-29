@@ -5,7 +5,7 @@
 import { Effect, FileSystem, Option, Path } from "effect"
 import { loadAdapter } from "../acquisition/adapter.ts"
 import { cacheDir } from "../acquisition/cache.ts"
-import { resolveCommit } from "../acquisition/git.ts"
+import { originIs, resolveCommit } from "../acquisition/git.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import type { Recipe } from "../store/recipe.ts"
 import type { Access, Source } from "../store/schema.ts"
@@ -61,6 +61,7 @@ export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<st
       } else if (access === "private") {
         const repo = path.join(cache, src.api ? `${part.source}.snapshots` : `${part.source}.git`)
         const here = (yield* fs.exists(repo).pipe(Effect.orElseSucceed(() => false)))
+          && (!src.url || (yield* originIs(repo, src.url).pipe(Effect.orElseSucceed(() => false))))
           && Option.isSome(yield* resolveCommit(repo, part.revision).pipe(Effect.orElseSucceed(() => Option.none<string>())))
         if (!here) out.push({ plugin, to: part.to, source: part.source, access, reason: `not in the source cache; run \`tbx source fetch ${part.source}\`` })
       }
