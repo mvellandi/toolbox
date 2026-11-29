@@ -1,6 +1,6 @@
 # Sharing collections
 
-Status: decided, 2026-11-29. The owner's decisions plus two outside reviews, which are kept in the owner's private collection.
+Status: decided, 2026-11-29. The owner's decisions plus two outside reviews, which are kept in the owner's private collection. Revised 2026-11-29 (section F): several collections are read together, and the export is retired.
 
 ## The model
 
@@ -19,23 +19,24 @@ A collection holds recipes for building plugins. A toolbox selects plugins for a
 
 **The npm comparison** holds for packages and sources, with two limits, which `--help` states:
 - tbx has no registry service.
-- A copied collection doesn't follow its origin. There is no `npm update` for collections.
+- A copied collection doesn't follow its origin. A followed collection (section F) does: `tbx update` refreshes it.
 
 ## Decisions (owner, 2026-11-28 and 2026-11-29)
 
-1. **One collection per user.** Collections are independent: no layering, no meta collection.
+1. **Collections are independent.** None layers on top of another or overrides it. ~~One collection per user~~: superseded by decision 9.
 2. **Access belongs to sources:** `public`, `premium` (paid, needs a token) or `private` (personal: never published).
 3. **The polite install:** install what is available, say what was left out and how to get it, and point to `tbx list`.
-4. **Sharing is an export.** The owner keeps one complete, private collection. A public copy is generated from it, reviewed and pushed by the owner.
+4. ~~Sharing is an export.~~ Superseded by decision 9: an export is a copy, and a copy goes stale.
 5. **`tbx import <url | name>` is the one entry point,** for collections and sources alike. It creates a collection when there is none.
 6. **Known collection names.** A fresh tbx knows one name, `tbx`, the owner's public collection, and mentions it wherever the user has no collection yet.
 7. **Three repositories, each with its own concerns,** developed independently:
    - `mvellandi/toolbox`: the CLI;
-   - `mvellandi/toolbox-private`: the owner's complete collection;
-   - `mvellandi/toolbox-public`: the exported public collection.
+   - `mvellandi/toolbox-private`: the owner's personal collection, with only what is private;
+   - `mvellandi/toolbox-public`: the public collection, edited directly.
 
    Each holds its own notes and plans, and the owner keeps the public ones respectful.
 8. **Security is designed in from the first version,** for the owner and for others (section E).
+9. **Several collections are read together** (2026-11-29, section F). Each is managed on its own, and nothing is duplicated between them. A user lists collections in the config: local folders, or URLs and names that tbx follows. No export, no periodic copy.
 
 ## A. Access and availability
 
@@ -156,54 +157,76 @@ What is inferred:
 - **Recognized licenses:** MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, MPL-2.0, GPL-3.0, AGPL-3.0, Unlicense and CC-BY-4.0, from a root `LICENSE`, `LICENCE` or `COPYING` file, else the `license` of a plugin manifest.
 - **The pending stub** goes under a `## Pending review` heading at the end of `CATALOG.md`. `check` warns about it.
 
-## C. `tbx collection export --public <dir>`
+## C. ~~`tbx collection export --public <dir>`~~ (retired)
 
-Writes a public mirror of the collection into a clean staging directory. The mirror is generated, and nobody edits it by hand.
-
-**Copied (an allowlist):**
-
-- `toolbox-collection.json` (with its own `id`, and `exportedFrom` recording the private collection's id);
-- `sources.json`, `toolboxes/`, `plugins/`, `servers/`, `CATALOG.md`, `README.md`;
-- the paths listed under `publish` in `toolbox-collection.json`, which is where the public notes and plans go.
-
-Everything else stays home, including whatever lands at the root later.
-
-**Removed from the copy:**
-
-- private sources and their recipe parts;
-- the adjustments for those parts;
-- plugins left empty, and their entries in toolboxes;
-- toolboxes left empty;
-- catalog entries for private sources.
-
-Then tbx checks that every remaining reference resolves.
-
-**Authored plugins and standalone servers** have no source to derive access from, so they are exported only when `publish` names them.
-
-**Refusals:**
-
-- while any catalog entry is pending;
-- while a source has no `access`, when the first export is run against a collection that predates this field.
-
-**Printed for the owner's review:**
-
-- the catalog entries of premium sources, and the recipe descriptions and summaries of premium skills, which paraphrase paid material;
-- every deletion relative to the previous export, so that a source made private visibly leaves.
-
-It does not commit or push. Earlier public git history stays public.
-
-Built (step 3): `src/curation/export.ts`. Every source needs an explicit `access` before the first export. The leak scan reports names written as code: a private source id exactly (`` `skills` ``), a plugin or toolbox left out also as a path (`` `mp/...` ``).
+Built in step 3, then retired by decision 9: a public copy generated from a private collection is never quite current. The two collections are now edited separately (section F).
 
 ## D. The owner's setup
 
-- **`mvellandi/toolbox-private`:** today's `mvellandi/toolbox-collection`, renamed. It stays complete and private.
-  - The `skills` source gets `access: private`.
-  - Private notes and plans (`plan.md`, `NOTES.md`, `docs/reviews/`) move to `private/`. With an allowlisted export, that folder is just for order, not for safety.
-  - Public notes are listed under `publish`.
-  - The local folder can stay `~/toolbox-collection`.
-- **`mvellandi/toolbox-public`:** the export, reviewed and pushed by the owner. It is the target of the name `tbx`.
-- **Before the first push:** read the premium entries and descriptions that the export lists, and read the public notes for tone.
-- **Note:** `mvellandi/skills`, the source of `mp`, is a public GitHub repository. `private` keeps it out of the export, but the repository can still be found.
+- **`~/toolbox-public`** (`mvellandi/toolbox-public`, public) holds every public and premium source, with its plugins, toolboxes, project servers, catalog entries and curation notes (`docs/sources.md`, `docs/routing-test.md`). The owner edits it directly.
+- **`~/toolbox-private`** (`mvellandi/toolbox-private`, private) holds only what is personal:
+  - the `skills` source (`access: private`), the `mp` plugin and the `planning` toolbox;
+  - the `demo` toolbox for test projects;
+  - its catalog entry for `skills`;
+  - `private/`: the plan, notes and reviews.
+- **The owner's config** lists both: `"collections": ["~/toolbox-public", "~/toolbox-private"]`.
+
+## F. Several collections, read together
+
+### F1. The list
+
+The config (`$XDG_CONFIG_HOME/toolbox/config.json`) lists the collections tbx reads:
+
+```json
+{ "collections": ["~/toolbox-public", "~/toolbox-private"] }
+```
+
+- **A local folder** is read as it is. Its owner edits and pushes it.
+- **A URL or a known name** (`tbx`) is followed:
+  - tbx clones it into `~/.cache/toolbox/collections/<hash>/`, and `tbx update` refreshes it;
+  - it is read-only: a change belongs upstream, or in a copy made with `tbx import`.
+- **The lookup order:**
+  - `--store` and `TOOLBOX_COLLECTION` still name one collection;
+  - otherwise the `collections` list;
+  - otherwise the single `collection` key;
+  - otherwise `~/toolbox-collection`.
+- **Known names move** from `collections` to `names` (`{ "names": { "friends": "<url>" } }`). Shipped names still win.
+
+### F2. Reading them together
+
+- **One union.** `list`, `skills`, `use`, `sync`, `status`, `doctor` and `report` see the union of every listed collection.
+- **Unique names.** Toolbox, plugin, project server and source names must be unique across the list. `check` reports a clash as an error that names both collections. On a clash, the first collection in the list wins.
+- **Toolboxes can reach across.** A toolbox may name plugins from any listed collection; for example, a private toolbox can combine `mp` with the public `engineering`. `check` reports a plugin that none of them has.
+- **Per-collection rules stay with their collection:**
+  - a collection's own adapters are used only for its own sources (and never for a followed or copied one);
+  - approvals of MCP servers are recorded per collection;
+  - a server's catalog review is read from the collection that defines it.
+- **The receipt** records the collections an install read (`collections: [{ id, root }]`) and, per plugin, the collection it came from.
+
+### F3. Changing them
+
+- **The collection that holds an item.** A command that changes a plugin, toolbox or source changes the collection that holds it: `import --into`, `adapt`, `move`, `drop`, `add-plugin`, `remove-plugin`, `upgrade`, `source token`, `source approve`, `source fetch`.
+- **New items** go into the first local collection in the list, or the one named with `--in <folder or collection name>`. This applies to `import` of a new plugin, `create`, and `source add`.
+- **A move between collections is refused.** Moving skills is a recipe edit inside one collection.
+- **Followed collections are read-only.** Changing one is refused, with a pointer to its upstream.
+- **`check`, `outdated` and `upgrade`** run per collection and label each finding with its collection.
+
+### F4. Getting started
+
+- **`tbx collection add <folder | url | name>`** appends to the list and prints what the new member brings:
+  - its toolboxes;
+  - its premium sources without a token, for example "aiforui: no token; premium parts of 7 toolboxes will be left out (`tbx source token aiforui`)";
+  - any name clashes.
+- **`tbx collection remove`** and **`tbx collection list`** manage the list.
+- **`tbx import <name | url | folder>`** still makes an editable copy (section B), and also accepts a local folder that is a git repository.
+- **A collection tbx cannot read** gets a clear message instead of git's: "cannot read <url>: it is private, or you have no access. Ask its owner for access, or use a local folder." A local folder never has this problem.
+
+### F5. Order of work
+
+1. The list, the union, per-collection writes, the receipt, `collection add/remove/list`, followed collections and `update`.
+2. Local folders for `import`; clear messages for unreadable collections; the premium notice at `collection add`.
+3. Remove `collection export`.
+4. The owner's setup (section D): take everything public out of `~/toolbox-private`, drop `exportedFrom` from `~/toolbox-public`, and list both in the config.
 
 ## E. Security
 
