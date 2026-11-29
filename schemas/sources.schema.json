@@ -25,6 +25,15 @@
           "license": {
             "type": "string"
           },
+          "access": {
+            "type": "string",
+            "enum": [
+              "public",
+              "premium",
+              "private"
+            ],
+            "description": "public (the default), premium (paid; the default with an api) or private (personal, never published)"
+          },
           "protected": {
             "type": "boolean"
           }

@@ -40,12 +40,14 @@ export const toolboxPlugins = Effect.fnUntraced(function*(names: ReadonlyArray<s
 export const toolboxContents = Effect.fn("toolboxContents")(function*(
   toolboxes: ReadonlyArray<string>,
   plugins: ReadonlyArray<string>,
-  extraMcp: ReadonlyArray<string> = []
+  extraMcp: ReadonlyArray<string> = [],
+  /** Recipe parts left out per plugin, as the install built them. */
+  leave?: ReadonlyMap<string, ReadonlySet<string>>
 ) {
   const store = yield* Store
   const out: { plugins: Array<ContentsPlugin>; mcp: Array<{ name: string; from: string }> } = { plugins: [], mcp: [] }
   for (const name of plugins) {
-    const found = yield* store.plugin(name)
+    const found = yield* store.plugin(name, leave?.get(name))
     if (Option.isNone(found)) {
       out.plugins.push({ name, missing: true, skills: [] })
       continue
@@ -69,12 +71,22 @@ export const toolboxContents = Effect.fn("toolboxContents")(function*(
  * lists descriptions within a budget of about 16,000 characters, shared with user and account
  * skills (fact C9). User-only skills are not listed.
  */
-export const descriptionChars = Effect.fnUntraced(function*(plugins: ReadonlyArray<string>) {
+export const descriptionChars = Effect.fnUntraced(function*(plugins: ReadonlyArray<string>, leave?: ReadonlyMap<string, ReadonlySet<string>>) {
   const store = yield* Store
   let total = 0
   for (const name of plugins) {
-    const p = yield* store.plugin(name)
+    const p = yield* store.plugin(name, leave?.get(name))
     if (Option.isSome(p)) for (const s of p.value.skills) if (!s.userOnly) total += s.description.length
   }
   return total
+})
+
+/** As `descriptionChars`, skipping plugins that are not built here (named in `unbuilt`). */
+export const builtDescriptionChars = Effect.fnUntraced(function*(plugins: ReadonlyArray<string>, leave?: ReadonlyMap<string, ReadonlySet<string>>) {
+  const unbuilt: Array<string> = []
+  let chars = 0
+  for (const name of plugins) {
+    chars += yield* descriptionChars([name], leave).pipe(Effect.catchTag("PluginNotBuilt", () => Effect.sync(() => (unbuilt.push(name), 0))))
+  }
+  return { chars, unbuilt }
 })

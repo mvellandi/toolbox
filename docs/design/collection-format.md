@@ -41,6 +41,8 @@ Unchanged from today, minus `protected`:
 } }
 ```
 
+`access` says who can fetch a source: `public` (the default), `premium` (paid, needs a token; the default with `api`) or `private` (personal, never published). An install leaves out the parts this user cannot have and says so (`docs/design/sharing-collections.md`, section A).
+
 `protected` existed for the push guard. With no content in any repository it has no job left. `license` stays as a recorded fact, shown by `catalog` and `outdated`.
 
 ### `toolboxes/<name>.json`

@@ -8,8 +8,9 @@ import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
 import { error, fromSchemaError, under, warning } from "../packages/problem.ts"
 import { Recipe } from "../store/recipe.ts"
-import { ServerDefinition, SourcesFile, ToolboxDefinition } from "../store/schema.ts"
+import { accessOf, ServerDefinition, SourcesFile, ToolboxDefinition } from "../store/schema.ts"
 import { COLLECTION_FILE, CollectionFile, collectionRoot, Store } from "../store/store.ts"
+import { unavailableParts } from "./availability.ts"
 import { buildPlugins, cacheBuilds } from "./build.ts"
 import { catalogEntries } from "./catalog.ts"
 import { descriptionChars } from "./contents.ts"
@@ -46,6 +47,9 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
   yield* decodeFile(COLLECTION_FILE, CollectionFile)
   const sourcesFile = yield* decodeFile("sources.json", SourcesFile)
   const sources = Option.match(sourcesFile, { onNone: () => ({}), onSome: (s) => s.sources })
+  for (const [id, src] of Object.entries(sources)) {
+    if (/^proprietary$/i.test(src.license ?? "") && accessOf(src) === "public") problems.push(warning("sources.json", `source ${id}: the license is proprietary but access is public; set "access": "premium" or "private"`))
+  }
   const catalog = Option.getOrUndefined(yield* store.catalog)
   if (catalog) {
     const ids = new Set(catalogEntries(catalog).map((e) => e.id))
@@ -90,10 +94,13 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
   const all = (yield* store.recipes).filter((r) => withRecipe.has(r.plugin))
   const builds = yield* buildPlugins(all, { sources: yield* store.sources, all, fetch: false, collectionRoot: collectionRoot(store) })
   yield* cacheBuilds(builds)
+  // A part this user has no access to (premium without a token, private not here) is not a problem of the collection.
+  const unavailable = new Set((yield* unavailableParts(all.map((r) => r.plugin))).map((l) => `${l.plugin}\0${l.to}`))
   for (const b of builds) {
     const at = `plugins/${b.plugin}`
     for (const p of b.parts) {
       const where = `${at}: ${p.to}`
+      if (p.state === "blocked" && unavailable.has(`${b.plugin}\0${p.to}`)) continue
       if (p.state === "blocked") {
         const offline = /offline|not in the cache/.test(p.reason ?? "")
         problems.push(offline ? warning(where, `not in the source cache; run \`tbx build\` (${p.reason})`) : error(where, p.reason ?? "cannot be built"))

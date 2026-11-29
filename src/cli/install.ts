@@ -7,6 +7,7 @@ import { Config, Console, Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
 import { Git } from "../acquisition/git.ts"
+import { leftOutLines, unavailableParts } from "../curation/availability.ts"
 import { buildPlugins, cacheBuilds } from "../curation/build.ts"
 import { errors, render } from "../packages/problem.ts"
 import { ProjectMissing } from "../installation/errors.ts"
@@ -25,6 +26,7 @@ import { project, store, withCollection } from "./shared.ts"
 
 const force = Flag.Boolean("force").pipe(Flag.withDescription("Go on although agent processes run in the project"), Flag.withDefault(false))
 const noTrust = Flag.Boolean("no-trust").pipe(Flag.withDescription("Do not record workspace trust for the harnesses"), Flag.withDefault(false))
+const complete = Flag.Boolean("complete").pipe(Flag.withDescription("Fail, before changing anything, when a premium or private part would be left out (for teams and CI)"), Flag.withDefault(false))
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Build missing plugins from the source cache only"), Flag.withDefault(false))
 
 const emptyReceipt: Receipt = {
@@ -58,29 +60,50 @@ const prepare = Effect.fnUntraced(function*(projectArg: string) {
   return { project, state, files, current }
 })
 
-/** Builds the plugins of these toolboxes that the cache lacks. */
-const buildMissing = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string>, fetch: boolean) {
+/**
+ * What these toolboxes can install for this user: the parts left out (premium without a token,
+ * private not in the cache), the plugins that cannot be installed at all, and the builds the
+ * cache lacks, made now. A part that should be there and cannot be built still refuses.
+ */
+const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string>, fetch: boolean) {
   const s = yield* Store
   const names = new Set<string>()
   for (const t of toolboxes) if (yield* s.hasToolbox(t)) for (const p of (yield* s.toolbox(t)).plugins) names.add(p)
+  const left = yield* unavailableParts(names)
+  const leave = new Map<string, Set<string>>()
+  for (const l of left) leave.set(l.plugin, (leave.get(l.plugin) ?? new Set()).add(l.to))
+  const all = yield* s.recipes
+  // A plugin with every part left out is not installed; its parts are reported by source.
+  const skip = new Set([...leave].filter(([p, tos]) => all.find((r) => r.plugin === p)?.recipe.parts.every((x) => tos.has(x.to))).map(([p]) => p))
   const missing: Array<string> = []
   for (const n of names) {
-    const dir = yield* s.contentsDir(n).pipe(Effect.as(true), Effect.catchTag("PluginNotBuilt", () => Effect.succeed(false)))
+    if (skip.has(n)) continue
+    const dir = yield* s.contentsDir(n, leave.get(n)).pipe(Effect.as(true), Effect.catchTag("PluginNotBuilt", () => Effect.succeed(false)))
     if (!dir) missing.push(n)
   }
-  if (!missing.length) return
-  const all = yield* s.recipes
-  const builds = yield* buildPlugins(all.filter((r) => missing.includes(r.plugin)), { sources: yield* s.sources, all, fetch, collectionRoot: collectionRoot(s) })
-  yield* cacheBuilds(builds)
-  const blocked = builds.filter((b) => !b.folder)
-  if (blocked.length) {
-    const why = blocked.flatMap((b) => [
-      ...b.parts.filter((p) => p.state !== "exact" && p.state !== "adjusted").map((p) => `${b.plugin}/${p.to}: ${p.state}${p.reason ? ` (${p.reason})` : ""}`),
-      ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)
-    ])
-    return yield* new PlanRefused({ reason: `cannot build: ${why.join("; ")}` })
+  const broken: Array<{ plugin: string; reason: string }> = []
+  if (missing.length) {
+    const builds = yield* buildPlugins(all.filter((r) => missing.includes(r.plugin)), { sources: yield* s.sources, all, fetch, collectionRoot: collectionRoot(s), leave })
+    yield* cacheBuilds(builds)
+    for (const b of builds) if (b.broken) broken.push({ plugin: b.plugin, reason: b.broken })
+    const blocked = builds.filter((b) => !b.folder && !b.broken)
+    if (blocked.length) {
+      const why = blocked.flatMap((b) => [
+        ...b.parts.filter((p) => p.state !== "exact" && p.state !== "adjusted").map((p) => `${b.plugin}/${p.to}: ${p.state}${p.reason ? ` (${p.reason})` : ""}`),
+        ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)
+      ])
+      return yield* new PlanRefused({ reason: `cannot build: ${why.join("; ")}` })
+    }
+    const built = builds.filter((b) => b.folder).map((b) => b.plugin)
+    if (built.length) yield* Console.log(`Built ${built.join(", ")}.`)
   }
-  yield* Console.log(`Built ${builds.map((b) => b.plugin).join(", ")}.`)
+  for (const b of broken) skip.add(b.plugin)
+  const emptyToolboxes: Array<string> = []
+  for (const t of toolboxes) {
+    const ps = (yield* s.hasToolbox(t)) ? (yield* s.toolbox(t)).plugins : []
+    if (ps.length && ps.every((p) => skip.has(p))) emptyToolboxes.push(t)
+  }
+  return { leave, skip, left, broken, emptyToolboxes, lines: yield* leftOutLines(left, broken, emptyToolboxes) }
 })
 
 const pinFor = (toolboxes: ReadonlyArray<string>, mcp: ReadonlyArray<string>, old: Option.Option<Pin>): Pin | undefined => {
@@ -96,17 +119,28 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
   readonly trust: boolean
   readonly fetch: boolean
   readonly agentsMd: boolean
+  /** Refuse, before writing, when anything would be left out. */
+  readonly complete: boolean
   readonly upToDate: (want: Want) => string
   readonly done: (want: Want) => string
 }) {
   const { project, state, files, current } = yield* prepare(projectArg)
   const want = wantOf(files.pin, current)
-  yield* buildMissing(want.toolboxes, o.fetch)
+  const avail = yield* prepareBuilds(want.toolboxes, o.fetch)
+  if (o.complete && avail.lines.length) {
+    return yield* new PlanRefused({ reason: `incomplete (--complete), nothing was changed:\n  ${avail.lines.slice(0, -1).join("\n  ")}` })
+  }
   const env = yield* environment
-  const p = yield* plan(project, want, { env, current, agentsMd: o.agentsMd, trust: o.trust, force: o.force })
+  const p = yield* plan(project, want, {
+    env, current, agentsMd: o.agentsMd, trust: o.trust, force: o.force,
+    leave: avail.leave, skip: avail.skip,
+    leftOut: avail.left.filter((l) => !avail.broken.some((b) => b.plugin === l.plugin)),
+    notInstalled: avail.broken
+  })
   for (const w of p.warnings) yield* Console.error(`warning: ${w}`)
   if (!p.changed) {
     yield* Console.log(o.upToDate(want))
+    for (const line of avail.lines) yield* Console.log(line)
     return
   }
   const applied = yield* applyOps(state, project, p.ops)
@@ -117,25 +151,27 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
     if (label.startsWith("post-checkout hook")) yield* Console.log(`Git: ${label}.`)
   }
   const after = yield* readProjectFiles(project)
-  for (const line of statusLines(after)) yield* Console.log(line)
+  // What was left out is told once, below, with how to get it.
+  for (const line of statusLines(after).filter((l) => !/^ {2}(left out|not installed): /.test(l))) yield* Console.log(line)
+  if (avail.lines.length) yield* Console.log(["", ...avail.lines].join("\n"))
 })
 
 const label = (names: ReadonlyArray<string>) => names.join(" + ")
 
 export const use = Command.make(
   "use",
-  { toolboxes: Argument.String("toolbox").pipe(Argument.variadic({ min: 1 })), project, force, noTrust, offline, store },
-  Effect.fn("use")(function*({ toolboxes, project, force, noTrust, offline }) {
+  { toolboxes: Argument.String("toolbox").pipe(Argument.variadic({ min: 1 })), project, force, noTrust, offline, complete, store },
+  Effect.fn("use")(function*({ toolboxes, project, force, noTrust, offline, complete }) {
     if (new Set(toolboxes).size !== toolboxes.length) return yield* new PlanRefused({ reason: "a toolbox is named twice" })
     yield* install(project, (pin) => ({ toolboxes, servers: Option.getOrUndefined(pin)?.mcp ?? [], pin: pinFor(toolboxes, Option.getOrUndefined(pin)?.mcp ?? [], pin) }), {
-      force, trust: !noTrust, fetch: !offline, agentsMd: true,
+      force, trust: !noTrust, fetch: !offline, agentsMd: true, complete,
       upToDate: () => `Toolbox${toolboxes.length > 1 ? "es" : ""} "${label(toolboxes)}" already installed and up to date.`,
       done: () => `Installed toolbox${toolboxes.length > 1 ? "es" : ""} "${label(toolboxes)}" in ${fs.realpathSync(project)}\nStart a new agent session to load the toolbox. Do not resume older sessions.\n`
     })
   }, withCollection)
 ).pipe(Command.withDescription("Install toolboxes into a project and pin them (.agents/toolbox.json)"))
 
-const syncWith = (projectArg: string, o: { force: boolean; trust: boolean; fetch: boolean; agentsMd: boolean }) =>
+const syncWith = (projectArg: string, o: { force: boolean; trust: boolean; fetch: boolean; agentsMd: boolean; complete: boolean }) =>
   Effect.gen(function*() {
     // An interrupted run is finished or undone first, even when it never got to write the pin.
     yield* prepare(projectArg)
@@ -157,9 +193,9 @@ const syncWith = (projectArg: string, o: { force: boolean; trust: boolean; fetch
 
 export const sync = Command.make(
   "sync",
-  { project, force, noTrust, offline, store },
-  Effect.fn("sync")(function*({ project, force, noTrust, offline }) {
-    yield* syncWith(project, { force, trust: !noTrust, fetch: !offline, agentsMd: true })
+  { project, force, noTrust, offline, complete, store },
+  Effect.fn("sync")(function*({ project, force, noTrust, offline, complete }) {
+    yield* syncWith(project, { force, trust: !noTrust, fetch: !offline, agentsMd: true, complete })
   }, withCollection)
 ).pipe(Command.withDescription("Make the project match its pin: install, update or remove what changed (builds what is missing)"))
 
@@ -171,7 +207,7 @@ export const clear = Command.make(
       const mcp = Option.getOrUndefined(pin)?.mcp ?? []
       return { toolboxes: [], servers: mcp, pin: pinFor([], mcp, pin) }
     }, {
-      force, trust: false, fetch: false, agentsMd: true,
+      force, trust: false, fetch: false, agentsMd: true, complete: false,
       upToDate: () => "No toolbox is active.",
       done: () => `Removed the toolboxes from ${fs.realpathSync(project)}.`
     })
@@ -194,7 +230,7 @@ const mcpEdit = (add: boolean) =>
         const mcp = add ? [...new Set([...old, ...ids])] : old.filter((x) => !ids.includes(x))
         return { toolboxes: toolboxList(p ?? null), servers: mcp, pin: pinFor(toolboxList(p ?? null), mcp, pin) }
       }, {
-        force, trust: !noTrust, fetch: false, agentsMd: true,
+        force, trust: !noTrust, fetch: false, agentsMd: true, complete: false,
         upToDate: () => `Project MCP servers unchanged.`,
         done: (w) => `Project MCP servers: ${w.servers.length ? w.servers.join(", ") : "none"}`
       })
@@ -369,7 +405,7 @@ export const worktreeCreated = Command.make(
       }
       break
     }
-    if (fs.existsSync(path.join(project, ".agents/toolbox.json"))) yield* syncWith(project, { force: true, trust: true, fetch: false, agentsMd: false })
+    if (fs.existsSync(path.join(project, ".agents/toolbox.json"))) yield* syncWith(project, { force: true, trust: true, fetch: false, agentsMd: false, complete: false })
   }, withCollection)
 ).pipe(Command.withDescription("Used by the git post-checkout hook: set up a new worktree"))
 

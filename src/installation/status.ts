@@ -32,6 +32,8 @@ const receiptData = ({ project, pin }: ProjectFiles, r: Receipt) => {
       ? { toolboxes: r.toolboxes, installedAt: r.installedAt, plugins: r.plugins.map((x) => ({ name: x.name, version: x.version, skills: x.skills, mcpServers: x.servers })) }
       : null,
     projectServers: Object.entries(r.servers).map(([id, s]) => ({ id, pending: s.pending ?? null })),
+    leftOut: r.leftOut ?? [],
+    notInstalled: r.notInstalled ?? [],
     matchesPin: sameToolboxes(toolboxList(p), r.toolboxes)
   }
 }
@@ -46,6 +48,10 @@ const receiptLines = (r: Receipt): Array<string> => {
       for (const s of p.skills) out.push(`    skill      ${s}`)
       for (const s of p.servers) out.push(`    MCP server ${s} (as ${serverId(p.name, s)})`)
     }
+    const bySource = new Map<string, NonNullable<Receipt["leftOut"]>>()
+    for (const l of r.leftOut ?? []) bySource.set(l.source, [...(bySource.get(l.source) ?? []), l])
+    for (const [source, parts] of bySource) out.push(`  left out: ${parts.length} ${parts[0]!.access} part${parts.length === 1 ? "" : "s"} from ${source} (${parts[0]!.reason}): ${parts.map((p) => `${p.plugin}/${p.to}`).join(", ")}`)
+    for (const n of r.notInstalled ?? []) out.push(`  not installed: plugin ${n.plugin} (${n.reason})`)
     const projectIds = Object.keys(r.servers)
     for (const s of r.skipped.filter((x) => !projectIds.some((id) => x.split(" ")[1]?.startsWith(`${id}:`)))) out.push(`  not written: ${s}`)
   }

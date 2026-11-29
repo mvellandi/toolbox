@@ -6,7 +6,7 @@ import { buildsDir } from "../acquisition/cache.ts"
 import { FormatUnsupported, PluginNotBuilt, StoreFileInvalid, StoreNotFound, UnknownToolbox } from "./errors.ts"
 import { frontmatter } from "./frontmatter.ts"
 import type { PluginRecipe, Recipe } from "./recipe.ts"
-import { buildKey, placements, Recipe as RecipeSchema, recipeAdapt, recipeUpstream } from "./recipe.ts"
+import { buildKey, placements, Recipe as RecipeSchema, recipeAdapt, recipeUpstream, withoutParts } from "./recipe.ts"
 import type { Adapt, ServerDefinition, Source, ToolboxDefinition, Upstream } from "./schema.ts"
 import { PluginManifest, PluginMcp, ServerDefinition as ServerSchema, SourcesFile, ToolboxDefinition as ToolboxSchema } from "./schema.ts"
 
@@ -41,9 +41,10 @@ export class Store extends Context.Service<Store, {
   readonly hasToolbox: (name: string) => Effect.Effect<boolean>
   readonly pluginNames: Effect.Effect<ReadonlyArray<string>, StoreFileInvalid>
   /** None when the plugin does not exist. A collection plugin's contents come from its build. */
-  readonly plugin: (name: string) => Effect.Effect<Option.Option<StorePlugin>, StoreFileInvalid | PluginNotBuilt>
+  readonly plugin: (name: string, leave?: ReadonlySet<string>) => Effect.Effect<Option.Option<StorePlugin>, StoreFileInvalid | PluginNotBuilt>
   /** The folder that holds a plugin's contents (a build in the cache, or the plugin folder); None when there is no such plugin. */
-  readonly contentsDir: (name: string) => Effect.Effect<Option.Option<string>, StoreFileInvalid | PluginNotBuilt>
+  /** `leave`: the `to` paths of recipe parts left out of the build (see `withoutParts`). */
+  readonly contentsDir: (name: string, leave?: ReadonlySet<string>) => Effect.Effect<Option.Option<string>, StoreFileInvalid | PluginNotBuilt>
   /** The collection's id (from toolbox-collection.json). */
   readonly id: string
   /** Every plugin made from a recipe. */
@@ -168,17 +169,17 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
 
   let index: ReturnType<typeof placements> | undefined
   /** The folder with the plugin's contents: its build for a recipe, else the plugin folder itself. */
-  const contentsDir = Effect.fnUntraced(function*(name: string) {
+  const contentsDir = Effect.fnUntraced(function*(name: string, leave?: ReadonlySet<string>) {
     if (!(yield* isDir(pluginDir(name)))) return Option.none<string>()
     const r = yield* recipe(name)
     if (Option.isNone(r)) return Option.some(pluginDir(name))
     index ??= placements(yield* recipes)
-    const dir = path.join(builds, name, buildKey(yield* manifest(name), r.value, index))
+    const dir = path.join(builds, name, buildKey(yield* manifest(name), withoutParts(r.value, leave), index))
     if (!(yield* isDir(dir))) return yield* new PluginNotBuilt({ name })
     return Option.some(dir)
   })
-  const plugin = Effect.fnUntraced(function*(name: string) {
-    const dir = yield* contentsDir(name)
+  const plugin = Effect.fnUntraced(function*(name: string, leave?: ReadonlySet<string>) {
+    const dir = yield* contentsDir(name, leave)
     return Option.isNone(dir) ? Option.none<StorePlugin>() : Option.some(yield* readPlugin(name, dir.value))
   })
 

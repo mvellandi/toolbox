@@ -66,6 +66,10 @@ export const recipeAdapt = (recipe: Recipe): Adapt => ({
   shorts: recipe.summaries ?? {}
 })
 
+/** The recipe without the parts placed at these `to` paths (the parts an install leaves out). */
+export const withoutParts = (recipe: Recipe, leave: ReadonlySet<string> | undefined): Recipe =>
+  leave?.size ? { ...recipe, parts: recipe.parts.filter((p) => !leave.has(p.to)) } : recipe
+
 export const lastSegment = (p: string) => p.slice(p.lastIndexOf("/") + 1)
 
 /** Where an upstream skill ended up in the collection. */

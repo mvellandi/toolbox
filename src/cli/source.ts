@@ -11,7 +11,7 @@ import { catalogEntries } from "../curation/catalog.ts"
 import { EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
 import { discover } from "../packages/inspect.ts"
 import { applyWrites, json } from "../curation/settle.ts"
-import { withSchema } from "../store/schema.ts"
+import { accessOf, withSchema } from "../store/schema.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { store, withCollection } from "./shared.ts"
 
@@ -30,7 +30,7 @@ const list = Command.make(
     for (const id of ids) {
       const src = sources[id]!
       const token = src.api ? ((yield* secrets.has(id).pipe(Effect.orElseSucceed(() => false))) ? "token stored" : "NO TOKEN") : ""
-      yield* Console.log([id, src.url ?? `api ${src.api}`, src.license ?? "", src.branch ? `branch ${src.branch}` : "", src.api ? `paid (${token})` : ""].filter(Boolean).join("\t"))
+      yield* Console.log([id, src.url ?? `api ${src.api}`, src.license ?? "", src.branch ? `branch ${src.branch}` : "", src.api ? `paid (${token})` : "", accessOf(src)].filter(Boolean).join("\t"))
     }
   }, withCollection)
 ).pipe(Command.withDescription("The sources, with token state for paid ones"))
@@ -43,11 +43,12 @@ const add = Command.make(
     api: Flag.String("api").pipe(Flag.withDescription("A vendor adapter, for a paid source"), Flag.optional),
     license: Flag.String("license").pipe(Flag.withDescription("Terms to record (default: the catalog entry's)"), Flag.optional),
     branch: Flag.String("branch").pipe(Flag.withDescription("Branch to follow (default: the repository's default)"), Flag.optional),
+    access: Flag.Literals("access", ["public", "premium", "private"]).pipe(Flag.withDescription("Who can fetch it (default: premium with --api, else public); private is never published"), Flag.optional),
     store
   },
-  Effect.fn("source add")(function*({ id, url, api, license, branch }) {
+  Effect.fn("source add")(function*({ id, url, api, license, branch, access }) {
     const s = yield* Store
-    if (Option.isSome(url) === Option.isSome(api)) return yield* refuse("usage: tbx source add <id> (--url <git-url> | --api <adapter>) [--license <terms>] [--branch <name>]")
+    if (Option.isSome(url) === Option.isSome(api)) return yield* refuse("usage: tbx source add <id> (--url <git-url> | --api <adapter>) [--license <terms>] [--branch <name>] [--access public|premium|private]")
     if (!NAME_RE.test(id)) return yield* refuse(`invalid source id: ${id}`)
     const sources = { ...(yield* s.sources) }
     if (sources[id]) return yield* refuse(`source ${id} already exists`)
@@ -63,7 +64,7 @@ const add = Command.make(
     }
     if (Option.isSome(api)) {
       const { adapter } = yield* loadAdapter(api.value, collectionRoot(s))
-      sources[id] = { api: api.value, license: terms ?? "proprietary" }
+      sources[id] = { api: api.value, license: terms ?? "proprietary", ...(Option.isSome(access) && access.value !== "premium" && { access: access.value }) }
       yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources })) }])
       yield* Console.log(`Added paid source ${id} (adapter ${api.value}).`)
       for (const l of vendorLines(adapter)) yield* Console.log(l)
@@ -71,7 +72,7 @@ const add = Command.make(
       return
     }
     // Fetch first: a source that cannot be fetched is not registered.
-    const src = { url: url.pipe(Option.getOrThrow), ...(terms && { license: terms }), ...(Option.isSome(branch) && { branch: branch.value }) }
+    const src = { url: url.pipe(Option.getOrThrow), ...(terms && { license: terms }), ...(Option.isSome(branch) && { branch: branch.value }), ...(Option.isSome(access) && access.value !== "public" && { access: access.value }) }
     const withNew = { ...sources, [id]: src }
     yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources: withNew })) }])
     const head = yield* sourceHead(id, true).pipe(

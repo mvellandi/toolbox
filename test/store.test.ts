@@ -9,9 +9,9 @@ test("list: toolboxes with description sizes; plugins in no toolbox", () => {
   const lines = r.stdout.split("\n")
   // "Edit prose for clarity. Keeps the voice." (40) + "Draw circles. Use when round things are needed." (47)
   // + "Draw squares?" (13); voice is user-only and not counted.
-  assert.equal(lines[0], "design\tshapes, words\t100 chars\tDesign work.")
-  assert.equal(lines[1], "empty\t\t0 chars\t")
-  assert.equal(lines[2], "writing\twords\t40 chars\tWriting: prose.")
+  assert.equal(lines[0], "design\tshapes, words\t100 chars\tpublic\tDesign work.")
+  assert.equal(lines[1], "empty\t\t0 chars\t\t")
+  assert.equal(lines[2], "writing\twords\t40 chars\tpublic\tWriting: prose.")
   assert.match(r.stdout, /WARN {2}plugins in no toolbox: orphan\. .*`tbx add-plugin`/)
 })
 

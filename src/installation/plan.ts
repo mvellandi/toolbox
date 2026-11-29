@@ -305,6 +305,12 @@ export interface PlanOptions {
   readonly agentsMd: boolean
   readonly trust: boolean
   readonly force: boolean
+  /** Recipe parts left out, per plugin (by `to`), and plugins not installed at all (`prepareBuilds`). */
+  readonly leave?: ReadonlyMap<string, ReadonlySet<string>>
+  readonly skip?: ReadonlySet<string>
+  /** What the receipt records about them. */
+  readonly leftOut?: Receipt["leftOut"]
+  readonly notInstalled?: Receipt["notInstalled"]
 }
 
 export interface Plan {
@@ -329,7 +335,8 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   for (const t of want.toolboxes) for (const p of (yield* store.toolbox(t)).plugins) if (!names.includes(p)) names.push(p)
   const plugins: Array<LoadedPlugin> = []
   for (const n of names) {
-    const dir = yield* store.contentsDir(n)
+    if (o.skip?.has(n)) continue
+    const dir = yield* store.contentsDir(n, o.leave?.get(n))
     if (Option.isNone(dir)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
     const p = loadPlugin(n, dir.value, warnings)
     if (p instanceof PlanRefused) return yield* fail(p)
@@ -490,7 +497,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const installed = plugins.length > 0 || want.servers.length > 0
   const textOps: Array<Op> = []
   if (installed) {
-    const contents = yield* toolboxContents(want.toolboxes, names, want.servers)
+    const contents = yield* toolboxContents(want.toolboxes, names.filter((n) => !o.skip?.has(n)), want.servers, o.leave)
     textOps.push({ kind: "put", path: at(MANIFEST), content: { kind: "file", data: enc.encode(manifestText(contents)) }, label: MANIFEST })
   } else textOps.push({ kind: "put", path: at(MANIFEST), content: { kind: "absent" }, label: MANIFEST })
   if (o.agentsMd) {
@@ -561,7 +568,9 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     plugins: plugins.map((p) => ({ name: p.name, version: p.version, ...(p.build && { build: p.build }), skills: [...p.skills], servers: Object.keys(p.servers) })),
     servers: Object.fromEntries(want.servers.map((id) => [id, pending[id] ? { pending: pending[id]! } : {}])),
     owned: { paths: wantedPaths, createdFiles: [...createdFiles].sort(), createdDirs: [...createdDirs].sort(), mcp },
-    skipped
+    skipped,
+    ...(installed && o.leftOut?.length && { leftOut: o.leftOut.map((l) => ({ plugin: l.plugin, to: l.to, source: l.source, access: l.access, reason: l.reason })) }),
+    ...(installed && o.notInstalled?.length && { notInstalled: [...o.notInstalled] })
   }
   const ops: Array<Op> = [...removals, ...trees, ...dataOps, ...mcpOps, ...textOps, ...gitOps, ...trust]
   const canonical = (v: unknown): string =>

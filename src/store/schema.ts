@@ -59,15 +59,26 @@ export interface Adapt {
   readonly shorts: Readonly<Record<string, string>>
 }
 
+/**
+ * Who can fetch a source (docs/design/sharing-collections.md): `public` (anyone), `premium` (paid,
+ * needs a token) or `private` (personal: never published, set by hand).
+ */
+export const Access = Schema.Literals(["public", "premium", "private"])
+export type Access = typeof Access.Type
+
 /** `sources.json`: the sources in use. A source has a git `url` or a vendor `api`. */
 export const Source = Schema.Struct({
   url: Schema.optionalKey(Schema.String),
   api: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   license: Schema.optionalKey(Schema.String),
+  access: Schema.optionalKey(Access).annotate({ description: "public (the default), premium (paid; the default with an api) or private (personal, never published)" }),
   protected: Schema.optionalKey(Schema.Boolean)
 })
 export type Source = typeof Source.Type
+
+/** A source's access: as recorded, else premium for a vendor source and public for the rest. */
+export const accessOf = (src: Source): Access => src.access ?? (src.api ? "premium" : "public")
 export const SourcesFile = Schema.Struct({ $schema: SchemaRef, sources: Schema.Record(Schema.String, Source) })
 
 /** `servers/<id>.json`: a project-level MCP server. */

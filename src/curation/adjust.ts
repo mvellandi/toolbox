@@ -53,3 +53,11 @@ export const adjustMarkdown = (text: string, ctx: MarkdownContext): string => {
   }
   return out
 }
+
+// Links between skills as a build leaves them: `../<skill>/` (same plugin) and
+// `../../../<plugin>/skills/<skill>/` (another plugin).
+const BUILT_LINK_RE = /(?<![\w./-])\.\.\/(?:\.\.\/\.\.\/([a-z0-9][a-z0-9-]*)\/skills\/)?([a-z0-9][a-z0-9-]*)\//g
+
+/** The skills a built Markdown file links to, as [plugin, skill]; `plugin` is this one when the link stays inside it. */
+export const builtLinks = (text: string, plugin: string): Array<readonly [string, string]> =>
+  [...text.matchAll(BUILT_LINK_RE)].map((m) => [m[1] ?? plugin, m[2]!] as const)

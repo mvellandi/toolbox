@@ -29,7 +29,17 @@ export const Receipt = Schema.Struct({
     mcp: Schema.Struct({ plugins: PerHarness, project: PerHarness })
   }),
   /** Servers a harness cannot express, with the reason. */
-  skipped: Names
+  skipped: Names,
+  /** Recipe parts this machine could not have: premium without a token, private not in the cache. */
+  leftOut: Schema.optionalKey(Schema.Array(Schema.Struct({
+    plugin: Schema.String,
+    to: Schema.String,
+    source: Schema.String,
+    access: Schema.Literals(["premium", "private"]),
+    reason: Schema.String
+  }))),
+  /** Plugins not installed because they need a part that was left out. */
+  notInstalled: Schema.optionalKey(Schema.Array(Schema.Struct({ plugin: Schema.String, reason: Schema.String })))
 })
 export type Receipt = typeof Receipt.Type
 

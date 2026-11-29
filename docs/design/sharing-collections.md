@@ -29,7 +29,12 @@ A collection holds recipes for building plugins. A toolbox selects plugins for a
 4. **Sharing is an export.** The owner keeps one complete, private collection. A public copy is generated from it, reviewed and pushed by the owner.
 5. **`tbx import <url | name>` is the one entry point,** for collections and sources alike. It creates a collection when there is none.
 6. **Known collection names.** A fresh tbx knows one name, `tbx`, the owner's public collection, and mentions it wherever the user has no collection yet.
-7. **The repositories:** `mvellandi/tbx-public` and `mvellandi/tbx-private`. Each holds its own notes and plans. The owner keeps the public ones respectful.
+7. **Three repositories, each with its own concerns,** developed independently:
+   - `mvellandi/toolbox`: the CLI;
+   - `mvellandi/toolbox-private`: the owner's complete collection;
+   - `mvellandi/toolbox-public`: the exported public collection.
+
+   Each holds its own notes and plans, and the owner keeps the public ones respectful.
 8. **Security is designed in from the first version,** for the owner and for others (section E).
 
 ## A. Access and availability
@@ -74,7 +79,7 @@ A collection holds recipes for building plugins. A toolbox selects plugins for a
 1. **An argument with `/` or `:`** is a URL.
 2. **Otherwise, a known source id** (today's `tbx import <source-id> ...` keeps working).
 3. **Otherwise, a collection name.**
-   - The shipped names: today only `{ "tbx": "https://github.com/mvellandi/tbx-public" }`.
+   - The shipped names: today only `{ "tbx": "https://github.com/mvellandi/toolbox-public" }`.
    - Users may add names under `collections` in their config. A config name never overrides a shipped one.
    - `source add` warns when a new source id matches a collection name.
 
@@ -178,12 +183,12 @@ It does not commit or push. Earlier public git history stays public.
 
 ## D. The owner's setup
 
-- **`mvellandi/tbx-private`:** today's `mvellandi/toolbox-collection`, renamed. It stays complete and private.
+- **`mvellandi/toolbox-private`:** today's `mvellandi/toolbox-collection`, renamed. It stays complete and private.
   - The `skills` source gets `access: private`.
   - Private notes and plans (`plan.md`, `NOTES.md`, `docs/reviews/`) move to `private/`. With an allowlisted export, that folder is just for order, not for safety.
   - Public notes are listed under `publish`.
   - The local folder can stay `~/toolbox-collection`.
-- **`mvellandi/tbx-public`:** the export, reviewed and pushed by the owner. It is the target of the name `tbx`.
+- **`mvellandi/toolbox-public`:** the export, reviewed and pushed by the owner. It is the target of the name `tbx`.
 - **Before the first push:** read the premium entries and descriptions that the export lists, and read the public notes for tone.
 - **Note:** `mvellandi/skills`, the source of `mp`, is a public GitHub repository. `private` keeps it out of the export, but the repository can still be found.
 

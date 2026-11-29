@@ -26,10 +26,10 @@ test("a collection: recipes are read from their builds, authored plugins from th
     "plugins/own/skills/mine/SKILL.md": "---\nname: mine\ndescription: Mine.\n---\n"
   })
 
-  // Without the build in the cache, a plugin made from a recipe is "not built".
+  // Without the build in the cache, a plugin made from a recipe is "not built"; list still lists.
   const fresh = tbx(["list", "--store", coll], env)
-  assert.equal(fresh.status, 1)
-  assert.match(fresh.stderr, /plugin p2 is not built for its current recipe; run `tbx build`/)
+  assert.equal(fresh.status, 0)
+  assert.match(fresh.stdout, /\(not built: p2; `tbx build`\)/)
   assert.equal(tbx(["build", "--store", coll], env).status, 0)
   const skills = JSON.parse(tbx(["skills", "--toolbox", "all", "--store", coll, "--json"], env).stdout)
   assert.deepEqual(skills.plugins.map((p: { name: string; skills: Array<{ name: string; summary: string }> }) => [p.name, p.skills.map((k) => `${k.name}: ${k.summary}`)]), [

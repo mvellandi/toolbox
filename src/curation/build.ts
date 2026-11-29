@@ -10,9 +10,9 @@ import { digest, readFolder, under, writeFolder } from "../acquisition/folder.ts
 import { clone, fetchBranches, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
-import { buildKey, lastSegment, placements } from "../store/recipe.ts"
+import { buildKey, lastSegment, placements, withoutParts } from "../store/recipe.ts"
 import type { Source } from "../store/schema.ts"
-import { adjustMarkdown, setDescription, setSkillName } from "./adjust.ts"
+import { adjustMarkdown, builtLinks, setDescription, setSkillName } from "./adjust.ts"
 import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
 import { errors, render } from "../packages/problem.ts"
@@ -45,6 +45,8 @@ export interface PluginBuild {
   readonly digest?: string
   /** What the check of the built plugin found (an Agent Plugin, with valid skills). */
   readonly problems?: ReadonlyArray<Problem>
+  /** Why the plugin is not usable without the parts left out (`BuildOptions.leave`). */
+  readonly broken?: string
 }
 
 export interface BuildOptions {
@@ -55,6 +57,11 @@ export interface BuildOptions {
   readonly fetch: boolean
   /** The collection, for its own vendor adapters. */
   readonly collectionRoot: Option.Option<string>
+  /**
+   * Parts to leave out, per plugin, by their `to` path: the parts an install cannot have (see
+   * `unavailableParts`). A plugin whose remaining skills link to a part left out is not built.
+   */
+  readonly leave?: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** The message a typed error prints, for a part's reason. */
@@ -183,8 +190,14 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     return { report: report(state, { input, output }), folder: adjusted }
   })
 
+  // The skills left out, as [plugin, skill folder], for links that would dangle.
+  const leftSkills = new Set<string>()
+  for (const [plugin, tos] of options.leave ?? []) for (const to of tos) if (to.startsWith("skills/")) leftSkills.add(`${plugin}/${lastSegment(to)}`)
+
   const builds: Array<PluginBuild> = []
-  for (const { plugin, recipe, manifest } of targets) {
+  for (const target of targets) {
+    const { plugin, manifest } = target
+    const recipe = withoutParts(target.recipe, options.leave?.get(plugin))
     const reports: Array<PartReport> = []
     const entries: Array<Entry> = [{ path: "plugin.json", mode: "file", data: manifest }]
     let complete = true
@@ -201,7 +214,13 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
       else for (const e of r.folder) entries.push({ ...e, path: under(part.to, e.path) })
     }
     const key = buildKey(manifest, recipe, index)
+    const dangling = leftSkills.size
+      ? entries.filter((e) => e.mode !== "link" && e.path.endsWith(".md")).flatMap((e) =>
+        builtLinks(decoder.decode(e.data), plugin).filter(([p, k]) => leftSkills.has(`${p}/${k}`)).map(([p, k]) => `${e.path} links to ${p === plugin ? "" : `${p}/`}${k}`)
+      )
+      : []
     if (!complete) builds.push({ plugin, key, parts: reports })
+    else if (dangling.length) builds.push({ plugin, key, parts: reports, broken: `it needs parts that were left out (${[...new Set(dangling)].join("; ")})` })
     else {
       const folder = entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       // A plugin that would install badly fails here, not at `use`.
