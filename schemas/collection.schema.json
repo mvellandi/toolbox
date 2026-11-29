@@ -29,6 +29,17 @@
         "commit"
       ],
       "additionalProperties": false
+    },
+    "publish": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Paths `tbx collection export --public` copies besides the collection's own files: authored plugins, project servers, public notes"
+    },
+    "exportedFrom": {
+      "type": "string",
+      "description": "In a public export: the id of the collection it was made from"
     }
   },
   "required": [

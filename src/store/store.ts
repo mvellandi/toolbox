@@ -37,7 +37,9 @@ export const CollectionFile = Schema.Struct({
   format: Schema.Unknown,
   id: Schema.String,
   name: Schema.String,
-  from: Schema.optionalKey(CollectionOrigin)
+  from: Schema.optionalKey(CollectionOrigin),
+  publish: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: "Paths `tbx collection export --public` copies besides the collection's own files: authored plugins, project servers, public notes" }),
+  exportedFrom: Schema.optionalKey(Schema.String).annotate({ description: "In a public export: the id of the collection it was made from" })
 })
 
 export const serverId = (plugin: string, server: string) => `${plugin}-${server}`.replace(/[^A-Za-z0-9_-]/g, "-")

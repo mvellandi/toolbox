@@ -181,6 +181,8 @@ Then tbx checks that every remaining reference resolves.
 
 It does not commit or push. Earlier public git history stays public.
 
+Built (step 3): `src/curation/export.ts`. Every source needs an explicit `access` before the first export. The leak scan reports names written as code: a private source id exactly (`` `skills` ``), a plugin or toolbox left out also as a path (`` `mp/...` ``).
+
 ## D. The owner's setup
 
 - **`mvellandi/toolbox-private`:** today's `mvellandi/toolbox-collection`, renamed. It stays complete and private.
