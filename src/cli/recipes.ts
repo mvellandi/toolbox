@@ -15,7 +15,7 @@ import { withSchema } from "../store/schema.ts"
 import { applyWrites } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
 import { Store } from "../store/store.ts"
-import { json, loadCollection, store, withCollection } from "./shared.ts"
+import { collectionFor, inCollection, inFlag, json, loadCollection, store, targetCollection, withCollection } from "./shared.ts"
 
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Use only the source cache; download nothing"), Flag.withDefault(false))
 const description = Flag.String("description").pipe(Flag.withDescription("Description of a plugin this creates"), Flag.optional)
@@ -55,23 +55,35 @@ export const importCommand = Command.make(
     into: Flag.String("into").pipe(Flag.withDescription("The plugin that gets the skills (created when new; default: the imported plugin's name, or the source's)"), Flag.optional),
     as: Flag.String("as").pipe(Flag.withDescription("Another name for the one imported skill"), Flag.optional),
     access: Flag.Literals("access", ["public", "premium", "private"]).pipe(Flag.withDescription("For a new source from a URL: who can fetch it (default public)"), Flag.optional),
+    in: inFlag,
     description,
     offline,
     json,
     store
   },
-  Effect.fn("import")(function*({ target, paths, into, as, access, description, offline, json: asJson, store: storeFlag }) {
+  Effect.fn("import")(function*({ target, paths, into, as, access, in: inName, description, offline, json: asJson, store: storeFlag }) {
     const fetch = !offline
     const found = yield* loadCollection(storeFlag).pipe(
       Effect.map((s) => ({ store: Option.some(s), tried: s.root })),
       Effect.catchTag("StoreNotFound", (e) => Effect.succeed({ store: Option.none<Store["Service"]>(), tried: e.tried }))
     )
     const inStore = <A, E, R>(s: Store["Service"], effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideService(Store, s))
+    // A recipe uses its own collection's sources: the plugin goes where the source is.
+    const holderOf = Effect.fnUntraced(function*(u: Store["Service"], source: string, plugin: string) {
+      const m = yield* inStore(u, collectionFor("source", source))
+      const ph = yield* u.memberOf("plugin", plugin)
+      if (Option.isSome(ph) && ph.value.root !== m.root) {
+        return yield* new ImportRefused({ reason: `plugin ${plugin} is in ${ph.value.root}, source ${source} in ${m.root}: a recipe takes parts from its own collection's sources` })
+      }
+      return m
+    })
 
     // A known source id: import from it, as before.
     const isUrl = /[/:]/.test(target)
     if (!isUrl && Option.isSome(found.store) && (yield* found.store.value.sources)[target]) {
-      return yield* inStore(found.store.value, importInto({ source: target, paths, into: Option.getOrElse(into, () => target), as, description, fetch, asJson }))
+      const plugin = Option.getOrElse(into, () => target)
+      const m = yield* holderOf(found.store.value, target, plugin)
+      return yield* inStore(m, importInto({ source: target, paths, into: plugin, as, description, fetch, asJson }))
     }
     let url = target, fromConfig = false
     if (!isUrl) {
@@ -83,11 +95,12 @@ export const importCommand = Command.make(
       fromConfig = named.value.fromConfig
     }
     const p = yield* probe(url, fetch)
+    url = p.url
     yield* Console.error(`${target}: ${p.collection ? "a collection" : "a source"} at ${url}, commit ${p.head.slice(0, 7)}${fromConfig ? " (the name is from your config)" : ""}.`)
 
     if (p.collection) {
       if (Option.isSome(found.store)) {
-        return yield* new ImportRefused({ reason: `You already have a collection, at ${found.store.value.root}. Merging collections comes later; to try this one, import it with --store <new folder>.` })
+        return yield* new ImportRefused({ reason: `You already have a collection, at ${found.store.value.root}. To use this one too, follow it: \`tbx collection add ${target}\`. To get an editable copy, import it with --store <new folder>.` })
       }
       if (paths.length) return yield* new ImportRefused({ reason: `${url} is a collection: it is copied whole, without paths` })
       if (!found.tried || found.tried === "no location given") return yield* new ImportRefused({ reason: "no place for the collection: pass --store <folder>, or set HOME" })
@@ -116,8 +129,12 @@ export const importCommand = Command.make(
       return
     }
     let s: Store["Service"]
-    if (Option.isSome(found.store)) s = found.store.value
-    else {
+    if (Option.isSome(found.store)) {
+      // An existing source keeps its collection; a new one goes where --in says, else to the first one the user edits.
+      const u = found.store.value
+      const plugin = Option.getOrElse(into, () => defaultInto(label.id, paths, files))
+      s = label.known ? yield* holderOf(u, label.id, plugin) : yield* inStore(u, targetCollection(inName))
+    } else {
       if (!found.tried || found.tried === "no location given") return yield* new ImportRefused({ reason: "no place for a new collection: pass --store <folder>, or set HOME" })
       yield* initCollection(found.tried, "Toolboxes")
       yield* Console.log(`Created a collection at ${found.tried}.`)
@@ -134,7 +151,7 @@ export const importCommand = Command.make(
           const d = discover(files)
           const stub = catalogStub({ id: label.id, url, head: p.head, license, found: `${d.plugins.filter((x) => x.skills.length).length} plugin(s), ${d.skills.length + d.plugins.reduce((n, x) => n + x.skills.length, 0)} skills`, date: new Date().toISOString().slice(0, 10) })
           yield* fs.writeFileString(catalogFile, withStub(catalog, stub))
-          yield* Console.log(`CATALOG.md: added ${label.id} as pending review; review it there (export refuses until you do).`)
+          yield* Console.log(`CATALOG.md: added ${label.id} as pending review; review it there and set its verdict.`)
         }
       }
       const sources = { ...(yield* s.sources) }
@@ -154,8 +171,9 @@ export const adaptCommand = Command.make(
   "adapt",
   { plugin: Argument.String("plugin"), offline, store },
   Effect.fn("adapt")(function*({ plugin, offline }) {
-    const r = yield* adaptPlugin(plugin, !offline)
-    yield* write(r.writes)
+    const m = yield* collectionFor("plugin", plugin)
+    const r = yield* inCollection(m)(adaptPlugin(plugin, !offline))
+    yield* applyWrites(m.root, r.writes)
     if (!r.parts.length) {
       yield* Console.log(`${plugin}: nothing to adjust.`)
       return
@@ -177,8 +195,11 @@ export const moveCommand = Command.make(
     store
   },
   Effect.fn("move")(function*({ plugin, skills, into, description, offline }) {
-    const r = yield* moveSkills(plugin, skills, into, description, !offline)
-    yield* write(r.writes)
+    const m = yield* collectionFor("plugin", plugin)
+    const target = yield* (yield* Store).memberOf("plugin", into)
+    if (Option.isSome(target) && target.value.root !== m.root) return yield* new ImportRefused({ reason: `${into} is in ${target.value.root}, ${plugin} in ${m.root}: skills move only within one collection` })
+    const r = yield* inCollection(m)(moveSkills(plugin, skills, into, description, !offline))
+    yield* applyWrites(m.root, r.writes)
     yield* Console.log(`${into} ${r.created ? "0.1.0 (new)" : r.version(into)}: moved in ${skills.join(", ")}.`)
     yield* Console.log(r.emptied ? `${plugin} is empty and was removed.` : `${plugin} ${r.version(plugin)}: ${r.left} skills left.`)
     for (const l of r.toolboxLines) yield* Console.log(l)
@@ -190,8 +211,9 @@ export const dropCommand = Command.make(
   "drop",
   { plugin: Argument.String("plugin"), skills: Argument.String("skill").pipe(Argument.variadic()), offline, store },
   Effect.fn("drop")(function*({ plugin, skills, offline }) {
-    const r = yield* dropSkills(plugin, skills, !offline)
-    yield* write(r.writes)
+    const m = yield* collectionFor("plugin", plugin)
+    const r = yield* inCollection(m)(dropSkills(plugin, skills, !offline))
+    yield* applyWrites(m.root, r.writes)
     yield* Console.log(`${plugin} ${r.version}: removed ${skills.join(", ")}.`)
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
     if (r.mentions.length) yield* Console.log(`Still mentioned (links or names; they stay as they are):\n  ${r.mentions.join("\n  ")}`)
@@ -205,12 +227,15 @@ export const createCommand = Command.make(
     name: Argument.String("toolbox"),
     plugins: Flag.String("plugins").pipe(Flag.withDescription("Plugins, comma-separated")),
     description: Flag.String("description").pipe(Flag.withDescription("What the toolbox is for"), Flag.optional),
+    in: inFlag,
     store
   },
-  Effect.fn("create")(function*({ name, plugins, description }) {
+  Effect.fn("create")(function*({ name, plugins, description, in: inName }) {
+    // Plugins may come from any listed collection; the toolbox goes into one.
     const writes = yield* createToolbox(name, plugins.split(",").map((p) => p.trim()).filter(Boolean), description)
-    yield* write(writes)
-    yield* Console.log(`Created toolboxes/${name}.json`)
+    const m = yield* targetCollection(inName)
+    yield* applyWrites(m.root, writes)
+    yield* Console.log(`Created toolboxes/${name}.json${(yield* Store).members.length > 1 ? ` in ${m.root}` : ""}`)
   }, withCollection)
 ).pipe(Command.withDescription("Create a toolbox: a named list of plugins"))
 
@@ -219,8 +244,9 @@ const editCommand = (add: boolean) =>
     add ? "add-plugin" : "remove-plugin",
     { name: Argument.String("toolbox"), plugin: Argument.String("plugin"), store },
     Effect.fn(add ? "add-plugin" : "remove-plugin")(function*({ name, plugin }) {
+      const m = yield* collectionFor("toolbox", name)
       const r = yield* editToolbox(name, plugin, add)
-      yield* write(r.writes)
+      yield* applyWrites(m.root, r.writes)
       yield* Console.log(`${name}: ${r.plugins.join(", ")}\nRun \`tbx sync\` in each project that uses ${name}.`)
     }, withCollection)
   ).pipe(Command.withDescription(add ? "Add a plugin to a toolbox" : "Remove a plugin from a toolbox"))

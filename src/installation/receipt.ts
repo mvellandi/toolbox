@@ -9,12 +9,16 @@ export type PerHarness = typeof PerHarness.Type
 export const Receipt = Schema.Struct({
   format: Schema.Literal(1),
   collection: Schema.optionalKey(Schema.Struct({ id: Schema.optionalKey(Schema.String), root: Schema.String })),
+  /** Every collection read, when there are several (docs/design/sharing-collections.md, F). */
+  collections: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.String, root: Schema.String }))),
   installedAt: Schema.String,
   toolboxes: Names,
   plugins: Schema.Array(Schema.Struct({
     name: Schema.String,
     version: Schema.String,
     build: Schema.optionalKey(Schema.String),
+    /** The collection it came from, when there are several. */
+    collection: Schema.optionalKey(Schema.String),
     skills: Names,
     servers: Names
   })),

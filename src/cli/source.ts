@@ -14,7 +14,7 @@ import { sourceListing } from "../curation/listing.ts"
 import { collectionNames } from "../store/names.ts"
 import { accessOf, withSchema } from "../store/schema.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { store, withCollection } from "./shared.ts"
+import { inFlag, store, targetCollection, withCollection } from "./shared.ts"
 
 const refuse = (reason: string) => new EditRefused({ reason })
 const secretPlace = process.platform === "darwin" ? "the Keychain" : "the Secret Service"
@@ -45,10 +45,13 @@ const add = Command.make(
     license: Flag.String("license").pipe(Flag.withDescription("Terms to record (default: the catalog entry's)"), Flag.optional),
     branch: Flag.String("branch").pipe(Flag.withDescription("Branch to follow (default: the repository's default)"), Flag.optional),
     access: Flag.Literals("access", ["public", "premium", "private"]).pipe(Flag.withDescription("Who can fetch it (default: premium with --api, else public); private is never published"), Flag.optional),
+    in: inFlag,
     store
   },
-  Effect.fn("source add")(function*({ id, url, api, license, branch, access }) {
-    const s = yield* Store
+  Effect.fn("source add")(function*({ id, url, api, license, branch, access, in: inName }) {
+    if ((yield* (yield* Store).sources)[id]) return yield* refuse(`source ${id} already exists`)
+    // A new source goes into the collection --in names, else the first one the user edits.
+    const s = yield* targetCollection(inName)
     if (Option.isSome(url) === Option.isSome(api)) return yield* refuse("usage: tbx source add <id> (--url <git-url> | --api <adapter>) [--license <terms>] [--branch <name>] [--access public|premium|private]")
     if (!NAME_RE.test(id)) return yield* refuse(`invalid source id: ${id}`)
     const sources = { ...(yield* s.sources) }
@@ -116,7 +119,7 @@ const paidSource = Effect.fnUntraced(function*(id: string) {
   const s = yield* Store
   const src = (yield* s.sources)[id]
   if (!src?.api) return yield* refuse(`${id} is not a paid source (see \`tbx source list\`)`)
-  return (yield* loadAdapter(src.api, collectionRoot(s))).adapter
+  return (yield* loadAdapter(src.api, collectionRoot(Option.getOrElse(yield* s.memberOf("source", id), () => s)))).adapter
 })
 
 const token = Command.make(

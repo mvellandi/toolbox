@@ -22,7 +22,7 @@ import type { Receipt } from "../installation/receipt.ts"
 import { emptyHarness } from "../installation/receipt.ts"
 import { approveServer, serverDigest, serverSummary } from "../installation/server-review.ts"
 import { statusLines } from "../installation/status.ts"
-import { collectionRoot, Store } from "../store/store.ts"
+import { adapterRoots, Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
 
 const force = Flag.Boolean("force").pipe(Flag.withDescription("Go on although agent processes run in the project"), Flag.withDefault(false))
@@ -84,7 +84,7 @@ const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<strin
   }
   const broken: Array<{ plugin: string; reason: string }> = []
   if (missing.length) {
-    const builds = yield* buildPlugins(all.filter((r) => missing.includes(r.plugin)), { sources: yield* s.sources, all, fetch, collectionRoot: collectionRoot(s), leave })
+    const builds = yield* buildPlugins(all.filter((r) => missing.includes(r.plugin)), { sources: yield* s.sources, all, fetch, collectionRoot: yield* adapterRoots(s), leave })
     yield* cacheBuilds(builds)
     for (const b of builds) if (b.broken) broken.push({ plugin: b.plugin, reason: b.broken })
     const blocked = builds.filter((b) => !b.folder && !b.broken)
@@ -275,36 +275,40 @@ const serverDefinition = Effect.fnUntraced(function*(name: string) {
   }
   const slash = name.indexOf("/")
   if (slash < 0) {
-    const def = /^[a-z0-9][a-z0-9.-]*$/.test(name) ? readJson(path.join(s.root, "servers", `${name}.json`)) : undefined
-    if (!def) return yield* new PlanRefused({ reason: `unknown MCP server: ${name} (see \`tbx mcp list\`, or <plugin>/<server> for a plugin's server)` })
-    return { definition: { server: def.server, env: def.env }, server: def.server }
+    const holder = /^[a-z0-9][a-z0-9.-]*$/.test(name) ? yield* s.memberOf("server", name) : Option.none()
+    const def = Option.isSome(holder) ? readJson(path.join(holder.value.root, "servers", `${name}.json`)) : undefined
+    if (!def || Option.isNone(holder)) return yield* new PlanRefused({ reason: `unknown MCP server: ${name} (see \`tbx mcp list\`, or <plugin>/<server> for a plugin's server)` })
+    return { definition: { server: def.server, env: def.env }, server: def.server, holder: holder.value }
   }
   const plugin = name.slice(0, slash), server = name.slice(slash + 1)
+  const holder = yield* s.memberOf("plugin", plugin)
+  if (Option.isNone(holder)) return yield* new PlanRefused({ reason: `unknown plugin: ${plugin}` })
   const leave = new Set((yield* unavailableParts([plugin])).map((l) => l.to))
-  const dir = yield* s.contentsDir(plugin, leave).pipe(
+  const dir = yield* holder.value.contentsDir(plugin, leave).pipe(
     Effect.catchTag("PluginNotBuilt", () => Effect.fail(new PlanRefused({ reason: `plugin ${plugin} is not built yet; run \`tbx sync\` (or \`tbx build ${plugin}\`) first` })))
   )
   if (Option.isNone(dir)) return yield* new PlanRefused({ reason: `unknown plugin: ${plugin}` })
   const def = (readJson(path.join(dir.value, "mcp.json"))?.mcpServers as Record<string, unknown> | undefined)?.[server]
   if (def === undefined) return yield* new PlanRefused({ reason: `plugin ${plugin} has no MCP server ${server}` })
-  return { definition: def, server: def }
+  return { definition: def, server: def, holder: holder.value }
 })
 
 const mcpApprove = Command.make(
   "approve",
   { servers: Argument.String("server").pipe(Argument.variadic({ min: 1 })), store },
   Effect.fn("mcp approve")(function*({ servers }) {
-    const s = yield* Store
-    if (Option.isNone(s.from)) {
-      yield* Console.log("Nothing to approve: this collection is yours. Only the MCP servers of an imported collection wait for approval.")
-      return
-    }
+    let approved = 0
     for (const name of servers) {
       const d = yield* serverDefinition(name)
-      yield* approveServer(s.id, name, serverDigest(d.definition))
-      yield* Console.log(`Approved MCP server ${name} (from ${s.from.value.url}), exactly as defined:\n${JSON.stringify(d.definition, null, 2)}\nIt ${serverSummary(d.server)}. A change to it needs a new approval.`)
+      if (Option.isNone(d.holder.from)) {
+        yield* Console.log(`${name}: nothing to approve; it is in a collection of yours (${d.holder.root}). Only the MCP servers of an imported or followed collection wait for approval.`)
+        continue
+      }
+      yield* approveServer(d.holder.id, name, serverDigest(d.definition))
+      approved++
+      yield* Console.log(`Approved MCP server ${name} (from ${d.holder.from.value.url}), exactly as defined:\n${JSON.stringify(d.definition, null, 2)}\nIt ${serverSummary(d.server)}. A change to it needs a new approval.`)
     }
-    yield* Console.log("Run `tbx sync` in the projects that use it.")
+    if (approved) yield* Console.log("Run `tbx sync` in the projects that use it.")
   }, withCollection)
 ).pipe(Command.withDescription("Approve an imported collection's MCP server (<id>, or <plugin>/<server>) to run, exactly as it is defined now"))
 

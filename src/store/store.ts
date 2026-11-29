@@ -1,10 +1,12 @@
 // The collection, read-only (docs/design/collection-format.md): `toolbox-collection.json`,
 // `toolboxes/`, `plugins/<name>/{plugin.json, recipe.json}`; a plugin's contents are its build in
 // the cache, or the plugin folder itself for an authored plugin (no recipe).
+import { createHash } from "node:crypto"
 import { Config, Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { buildsDir } from "../acquisition/cache.ts"
 import { FormatUnsupported, PluginNotBuilt, StoreFileInvalid, StoreNotFound, UnknownToolbox } from "./errors.ts"
 import { frontmatter } from "./frontmatter.ts"
+import { collectionName } from "./names.ts"
 import type { PluginRecipe, Recipe } from "./recipe.ts"
 import { buildKey, placements, Recipe as RecipeSchema, recipeAdapt, recipeUpstream, withoutParts } from "./recipe.ts"
 import type { Adapt, ServerDefinition, Source, ToolboxDefinition, Upstream } from "./schema.ts"
@@ -37,15 +39,15 @@ export const CollectionFile = Schema.Struct({
   format: Schema.Unknown,
   id: Schema.String,
   name: Schema.String,
-  from: Schema.optionalKey(CollectionOrigin),
-  publish: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: "Paths `tbx collection export --public` copies besides the collection's own files: authored plugins, project servers, public notes" }),
-  exportedFrom: Schema.optionalKey(Schema.String).annotate({ description: "In a public export: the id of the collection it was made from" })
+  from: Schema.optionalKey(CollectionOrigin)
 })
 
 export const serverId = (plugin: string, server: string) => `${plugin}-${server}`.replace(/[^A-Za-z0-9_-]/g, "-")
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-export class Store extends Context.Service<Store, {
+export type ItemKind = "toolbox" | "plugin" | "source" | "server"
+
+export interface StoreApi {
   readonly root: string
   readonly toolboxNames: Effect.Effect<ReadonlyArray<string>, StoreFileInvalid>
   readonly toolbox: (name: string) => Effect.Effect<ToolboxDefinition, StoreFileInvalid | UnknownToolbox>
@@ -69,7 +71,18 @@ export class Store extends Context.Service<Store, {
   readonly hasServer: (id: string) => Effect.Effect<boolean>
   /** CATALOG.md, None when the store has none. */
   readonly catalog: Effect.Effect<Option.Option<string>, StoreFileInvalid>
-}>()("toolbox/store/Store") {
+  /**
+   * The collections read (docs/design/sharing-collections.md, F): this one alone, or each one the
+   * config lists, in order. Each member is a single collection; its own `members` is itself.
+   */
+  readonly members: ReadonlyArray<StoreApi>
+  /** The collection that holds an item (the first in the list, when several do). */
+  readonly memberOf: (kind: ItemKind, name: string) => Effect.Effect<Option.Option<StoreApi>, StoreFileInvalid>
+  /** A collection followed from a URL (cloned into the cache): read-only. */
+  readonly followed: boolean
+}
+
+export class Store extends Context.Service<Store, StoreApi>()("toolbox/store/Store") {
   /**
    * The collection at `--store`, else TOOLBOX_COLLECTION, else "collection" in
    * $XDG_CONFIG_HOME/toolbox/config.json, else ~/toolbox-collection. It has `toolbox-collection.json`.
@@ -84,36 +97,65 @@ export class Store extends Context.Service<Store, {
         const home = yield* Config.String("HOME").pipe(Config.withDefault(""))
         const xdgConfig = Option.filter(yield* Config.option(Config.String("XDG_CONFIG_HOME")), (x) => x.startsWith("/"))
         const exists = (p: string) => fs.exists(p).pipe(Effect.orElseSucceed(() => false))
-        // The user config's "collection", then ~/toolbox-collection.
-        const configured = yield* fs.readFileString(path.join(Option.getOrElse(xdgConfig, () => path.join(home, ".config")), "toolbox", "config.json")).pipe(
+        const builds = yield* buildsDir
+        const expand = (p: string) => p.replace(/^~(?=\/|$)/, home)
+        const config = yield* fs.readFileString(path.join(Option.getOrElse(xdgConfig, () => path.join(home, ".config")), "toolbox", "config.json")).pipe(
           Effect.map((t) => {
             try {
-              const c = (JSON.parse(t) as { collection?: unknown }).collection
-              return typeof c === "string" ? c.replace(/^~(?=\/)/, home) : undefined
+              return JSON.parse(t) as { collection?: unknown; collections?: unknown }
             } catch {
-              return undefined
+              return {}
             }
           }),
-          Effect.orElseSucceed(() => undefined)
+          Effect.orElseSucceed(() => ({}) as { collection?: unknown; collections?: unknown })
         )
-        const fallback = home ? path.join(home, "toolbox-collection") : undefined
-        const candidate = Option.getOrUndefined(storeFlag) ?? Option.getOrUndefined(collectionEnv) ?? configured ?? fallback
-        const root = candidate ? path.resolve(candidate) : ""
-        if (root && (yield* exists(path.join(root, COLLECTION_FILE)))) {
+        const open = Effect.fnUntraced(function*(root: string, followed: Option.Option<string>) {
           const file = path.join(root, COLLECTION_FILE)
           const meta = yield* fs.readFileString(file).pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(CollectionFile))),
-            Effect.mapError((e) => new StoreFileInvalid({ file: COLLECTION_FILE, reason: e.message }))
+            Effect.mapError((e) => new StoreFileInvalid({ file: Option.isSome(followed) ? `${followed.value}: ${COLLECTION_FILE}` : file, reason: e.message }))
           )
           if (meta.format !== COLLECTION_FORMAT) return yield* new FormatUnsupported({ root, format: meta.format })
-          return makeStore(root, fs, path, yield* buildsDir, meta.id, Option.fromNullishOr(meta.from))
+          // A followed collection is someone else's, like an imported one: its adapters are not used and its servers wait for approval.
+          const from = Option.isSome(followed) ? Option.some({ url: followed.value, commit: "" }) : Option.fromNullishOr(meta.from)
+          return makeStore(root, fs, path, builds, meta.id, from, Option.isSome(followed))
+        })
+
+        // --store or TOOLBOX_COLLECTION name one collection; else the config's list; else its one collection; else ~/toolbox-collection.
+        const single = Option.getOrUndefined(storeFlag) ?? Option.getOrUndefined(collectionEnv)
+        const list = Array.isArray(config.collections) ? config.collections.filter((c): c is string => typeof c === "string") : []
+        if (single === undefined && list.length) {
+          const members: Array<StoreApi> = []
+          for (const entry of list) {
+            const named = /[/:~]/.test(entry) || entry.startsWith(".") ? Option.none<{ url: string }>() : yield* collectionName(entry)
+            const url = Option.isSome(named) ? named.value.url : /^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(entry) ? entry : undefined
+            if (url) {
+              const dir = followedDir(builds, path, url)
+              if (!(yield* exists(path.join(dir, COLLECTION_FILE)))) return yield* new StoreNotFound({ tried: `${entry} (followed, not fetched yet: run \`tbx update\`)` })
+              members.push(yield* open(dir, Option.some(url)))
+            } else {
+              const dir = path.resolve(expand(entry))
+              if (!(yield* exists(path.join(dir, COLLECTION_FILE)))) return yield* new StoreNotFound({ tried: `${dir} (listed in your config)` })
+              members.push(yield* open(dir, Option.none()))
+            }
+          }
+          return members.length === 1 ? members[0]! : unionStore(members)
         }
+        const configured = typeof config.collection === "string" ? expand(config.collection) : undefined
+        const fallback = home ? path.join(home, "toolbox-collection") : undefined
+        const candidate = single ?? configured ?? fallback
+        const root = candidate ? path.resolve(candidate) : ""
+        if (root && (yield* exists(path.join(root, COLLECTION_FILE)))) return yield* open(root, Option.none())
         return yield* new StoreNotFound({ tried: root || "no location given" })
       })
     )
 }
 
-function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, builds: string, id: string, from: Option.Option<CollectionOrigin>): Store["Service"] {
+/** Where a followed collection is cloned: next to the builds, under collections/<hash of its URL>. */
+export const followedDir = (builds: string, path: Path.Path, url: string) =>
+  path.join(path.dirname(builds), "collections", createHash("sha256").update(url).digest("hex").slice(0, 16))
+
+function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, builds: string, id: string, from: Option.Option<CollectionOrigin>, followed: boolean): StoreApi {
   const rel = (file: string) => path.relative(root, file)
   const invalid = (file: string) => (e: { readonly message: string }) => new StoreFileInvalid({ file: rel(file), reason: e.message })
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
@@ -215,11 +257,98 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
     Effect.flatMap((ok) => ok ? readText(catalogFile).pipe(Effect.map(Option.some)) : Effect.succeed(Option.none<string>()))
   )
 
-  return Store.of({ root, id, from, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, contentsDir, recipes, adapt, upstream, sources, servers, hasServer, catalog })
+  const members: Array<StoreApi> = []
+  const self: StoreApi = Store.of({
+    root, id, from, followed, toolboxNames, toolbox, hasToolbox, pluginNames, plugin, contentsDir, recipes, adapt, upstream, sources, servers, hasServer, catalog,
+    members,
+    memberOf: (kind, name) => has(self, kind, name).pipe(Effect.map((ok) => (ok ? Option.some(self) : Option.none<StoreApi>())))
+  })
+  members.push(self)
+  return self
+}
+
+const has = (m: StoreApi, kind: ItemKind, name: string): Effect.Effect<boolean, StoreFileInvalid> =>
+  kind === "toolbox" ? m.hasToolbox(name)
+  : kind === "server" ? m.hasServer(name)
+  : kind === "plugin" ? m.pluginNames.pipe(Effect.map((ns) => ns.includes(name)))
+  : m.sources.pipe(Effect.map((ss) => Object.hasOwn(ss, name)))
+
+/**
+ * Several collections read as one (docs/design/sharing-collections.md, F2): each item comes from
+ * the first collection that has it. `root`, `id` and `from` are the first collection's; commands
+ * that change an item use `memberOf` to work in the collection that holds it.
+ */
+function unionStore(members: ReadonlyArray<StoreApi>): StoreApi {
+  const primary = members[0]!
+  const memberOf = Effect.fnUntraced(function*(kind: ItemKind, name: string) {
+    for (const m of members) if (yield* has(m, kind, name)) return Option.some(m)
+    return Option.none<StoreApi>()
+  })
+  const names = (get: (m: StoreApi) => Effect.Effect<ReadonlyArray<string>, StoreFileInvalid>) =>
+    Effect.forEach(members, get).pipe(Effect.map((all) => [...new Set(all.flat())].sort(byName)))
+  const anyHas = (f: (m: StoreApi) => Effect.Effect<boolean>) => Effect.forEach(members, f).pipe(Effect.map((r) => r.some(Boolean)))
+  const toolbox = Effect.fnUntraced(function*(name: string) {
+    const m = yield* memberOf("toolbox", name)
+    if (Option.isNone(m)) return yield* new UnknownToolbox({ name })
+    return yield* m.value.toolbox(name)
+  })
+  const inPlugin = <A, E>(name: string, f: (m: StoreApi) => Effect.Effect<A, E>, none: A) =>
+    memberOf("plugin", name).pipe(Effect.flatMap((m) => (Option.isSome(m) ? f(m.value) : Effect.succeed(none))))
+  const recipes = Effect.gen(function*() {
+    const seen = new Set<string>()
+    const out: Array<PluginRecipe> = []
+    for (const m of members) for (const r of yield* m.recipes) if (!seen.has(r.plugin)) (seen.add(r.plugin), out.push(r))
+    return out
+  })
+  const sources = Effect.gen(function*() {
+    const out: Record<string, Source> = {}
+    for (const m of [...members].reverse()) Object.assign(out, yield* m.sources)
+    return out
+  })
+  const servers = Effect.gen(function*() {
+    const seen = new Set<string>()
+    const out: Array<ServerDefinition> = []
+    for (const m of members) for (const d of yield* m.servers) if (!seen.has(d.name)) (seen.add(d.name), out.push(d))
+    return out
+  })
+  const catalog = Effect.forEach(members, (m) => m.catalog).pipe(
+    Effect.map((all) => {
+      const texts = all.filter(Option.isSome).map((o) => o.value.trimEnd())
+      return texts.length ? Option.some(texts.join("\n\n") + "\n") : Option.none<string>()
+    })
+  )
+  return Store.of({
+    root: primary.root,
+    id: primary.id,
+    from: primary.from,
+    followed: primary.followed,
+    members,
+    memberOf,
+    toolboxNames: names((m) => m.toolboxNames),
+    toolbox,
+    hasToolbox: (name) => anyHas((m) => m.hasToolbox(name)),
+    pluginNames: names((m) => m.pluginNames),
+    plugin: (name, leave) => inPlugin(name, (m) => m.plugin(name, leave), Option.none<StorePlugin>()),
+    contentsDir: (name, leave) => inPlugin(name, (m) => m.contentsDir(name, leave), Option.none<string>()),
+    recipes,
+    adapt: (plugin) => inPlugin(plugin, (m) => m.adapt(plugin), recipeAdapt({ parts: [] })),
+    upstream: (plugin) => inPlugin(plugin, (m) => m.upstream(plugin), recipeUpstream({ parts: [] })),
+    sources,
+    servers,
+    hasServer: (id) => anyHas((m) => m.hasServer(id)),
+    catalog
+  })
 }
 
 /**
  * The collection's folder, for its own vendor adapters (`adapters/<id>.json`); None for an
  * imported collection, whose adapters are never used: an adapter decides where a token goes.
  */
-export const collectionRoot = (s: Store["Service"]) => (Option.isSome(s.from) ? Option.none<string>() : Option.some(s.root))
+export const collectionRoot = (s: StoreApi) => (Option.isSome(s.from) ? Option.none<string>() : Option.some(s.root))
+
+/** For a build across collections: the adapters' folder of the collection that holds each source. */
+export const adapterRoots = Effect.fnUntraced(function*(s: StoreApi) {
+  const roots = new Map<string, Option.Option<string>>()
+  for (const m of [...s.members].reverse()) for (const id of Object.keys(yield* m.sources)) roots.set(id, collectionRoot(m))
+  return (source: string) => roots.get(source) ?? collectionRoot(s)
+})

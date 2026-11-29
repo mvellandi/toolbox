@@ -80,10 +80,10 @@ test("import of a collection: an independent copy at a fixed commit, without ada
   const words = wordsmith(m.root)
   const files = storeFiles(`file://${words.up}`, words.commit)
   files["adapters/vendor.json"] = { format: 1, id: "vendor" }
-  files["toolbox-collection.json"] = { format: 1, id: "c-original", name: "Shared", publish: ["docs"] }
+  files["toolbox-collection.json"] = { format: 1, id: "c-original", name: "Shared" }
   const up = repo(path.join(m.root, "shared"), files)
   // Its name, from the user's config.
-  write(path.join(m.env.XDG_CONFIG_HOME, "toolbox"), { "config.json": { collections: { friends: up.url } } })
+  write(path.join(m.env.XDG_CONFIG_HOME, "toolbox"), { "config.json": { names: { friends: up.url } } })
 
   const r = tbx(["import", "friends"], m.env)
   assert.equal(r.status, 0, r.stderr)
@@ -97,7 +97,6 @@ test("import of a collection: an independent copy at a fixed commit, without ada
   const meta = JSON.parse(fs.readFileSync(path.join(coll, "toolbox-collection.json"), "utf8")) as Record<string, unknown>
   assert.notEqual(meta.id, "c-original")
   assert.deepEqual(meta.from, { url: up.url, commit: up.commit })
-  assert.equal(meta.publish, undefined)
   assert.equal(fs.existsSync(path.join(coll, "adapters")), false)
   assert.equal(git(coll, ["log", "--format=%s"]), `From ${up.url} at ${up.commit}`)
 
@@ -112,7 +111,7 @@ test("import of a collection: an independent copy at a fixed commit, without ada
   // One collection per user: merging comes later.
   const again = tbx(["import", up.url], m.env)
   assert.notEqual(again.status, 0)
-  assert.match(again.stderr, /You already have a collection, at .*toolbox-collection\. Merging collections comes later/)
+  assert.match(again.stderr, /You already have a collection, at .*toolbox-collection\. To use this one too, follow it: `tbx collection add file:/)
 })
 
 test("import of a collection with a symbolic link is refused before anything is written", () => {

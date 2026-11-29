@@ -60,7 +60,7 @@ export interface SettleOptions {
   /** Sources whose placements changed: every plugin with a part from one is rebuilt too. */
   readonly relink: ReadonlySet<string>
   readonly fetch: boolean
-  readonly collectionRoot: Option.Option<string>
+  readonly collectionRoot: Option.Option<string> | ((source: string) => Option.Option<string>)
 }
 
 export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecipe>, options: SettleOptions) {

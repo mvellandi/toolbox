@@ -74,7 +74,8 @@ export const vendorHome = Effect.fnUntraced(function*(source: string) {
   const store = yield* Store
   const src = (yield* store.sources)[source]
   if (!src?.api) return Option.none<string>()
-  return yield* loadAdapter(src.api, collectionRoot(store)).pipe(
+  const holder = Option.getOrElse(yield* store.memberOf("source", source), () => store)
+  return yield* loadAdapter(src.api, collectionRoot(holder)).pipe(
     Effect.map((a) => Option.some(a.adapter.vendor.home)),
     Effect.orElseSucceed(() => Option.none<string>())
   )

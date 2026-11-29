@@ -4,7 +4,7 @@ import { writeFolder } from "../acquisition/folder.ts"
 import { render } from "../packages/problem.ts"
 import type { PluginBuild } from "../curation/build.ts"
 import { buildPlugins, cacheBuilds, stateCounts } from "../curation/build.ts"
-import { collectionRoot, Store } from "../store/store.ts"
+import { adapterRoots, Store } from "../store/store.ts"
 import { json, store, withCollection } from "./shared.ts"
 
 export class BuildIncomplete extends Schema.TaggedError<BuildIncomplete>()("BuildIncomplete", {
@@ -54,7 +54,7 @@ export const build = Command.make(
       }
     }
     const targets = plugins.length ? all.filter((r) => plugins.includes(r.plugin)) : all
-    const builds = yield* buildPlugins(targets, { sources: yield* s.sources, all, fetch: !offline, collectionRoot: collectionRoot(s) })
+    const builds = yield* buildPlugins(targets, { sources: yield* s.sources, all, fetch: !offline, collectionRoot: yield* adapterRoots(s) })
 
     yield* cacheBuilds(builds)
     if (Option.isSome(out)) for (const b of builds) if (b.folder) yield* writeFolder(path.resolve(out.value, b.plugin), b.folder)

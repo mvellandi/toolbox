@@ -55,8 +55,8 @@ export interface BuildOptions {
   readonly all: ReadonlyArray<PluginRecipe>
   /** Download what the cache lacks (blobs, newer branches, a missing clone, a vendor's current content). */
   readonly fetch: boolean
-  /** The collection, for its own vendor adapters. */
-  readonly collectionRoot: Option.Option<string>
+  /** The collection, for its own vendor adapters; per source when the build spans several collections (`adapterRoots`). */
+  readonly collectionRoot: Option.Option<string> | ((source: string) => Option.Option<string>)
   /**
    * Parts to leave out, per plugin, by their `to` path: the parts an install cannot have (see
    * `unavailableParts`). A plugin whose remaining skills link to a part left out is not built.
@@ -107,7 +107,7 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
 
   // A vendor's current content, fetched with the user's token: once per source and run.
   const vendorFetch = (id: string, adapterId: string) =>
-    loadAdapter(adapterId, options.collectionRoot).pipe(
+    loadAdapter(adapterId, typeof options.collectionRoot === "function" ? options.collectionRoot(id) : options.collectionRoot).pipe(
       Effect.flatMap((a) => fetchVendor(id, a.adapter)),
       Effect.map((r): { repo: string; fetched: boolean } | string => ({ repo: r.repo, fetched: true })),
       Effect.catch((e) => Effect.succeed(describe(e)))

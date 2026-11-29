@@ -19,7 +19,12 @@ import { descriptionChars } from "./contents.ts"
 /** Above this, a toolbox is too big to combine with another in one project (docs/sources.md, rule 4). */
 export const TOOLBOX_DESCRIPTION_TARGET = 7000
 
-export const checkCollection = Effect.fn("checkCollection")(function*() {
+/**
+ * `others`: when the config lists several collections, the plugins the other ones have and the
+ * plugins their toolboxes use: a toolbox may name a plugin of another collection, and a plugin
+ * used only there is not "in no toolbox".
+ */
+export const checkCollection = Effect.fn("checkCollection")(function*(others?: { readonly plugins: ReadonlySet<string>; readonly used: ReadonlySet<string> }) {
   const store = yield* Store
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -62,7 +67,7 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
   if (catalog) {
     const ids = new Set(catalogEntries(catalog).map((e) => e.id))
     for (const id of Object.keys(sources)) if (!ids.has(id)) problems.push(warning("sources.json", `source ${id} has no CATALOG.md entry`))
-    for (const e of catalogEntries(catalog)) if (e.verdict === "pending") problems.push(warning("CATALOG.md", `${e.id ?? e.title}: pending review (imported, not reviewed yet; export refuses until it is)`))
+    for (const e of catalogEntries(catalog)) if (e.verdict === "pending") problems.push(warning("CATALOG.md", `${e.id ?? e.title}: pending review (imported, not reviewed yet; review it and set its verdict)`))
   }
 
   const pluginNames = yield* store.pluginNames
@@ -72,12 +77,12 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
     const t = yield* decodeFile(rel, ToolboxDefinition)
     if (Option.isNone(t)) continue
     if (t.value.name !== f.slice(0, -5)) problems.push(error(rel, `name ${t.value.name} differs from the file name; projects pin the file name`))
-    for (const p of t.value.plugins) if (!pluginNames.includes(p)) problems.push(error(rel, `unknown plugin ${p}`))
+    for (const p of t.value.plugins) if (!pluginNames.includes(p) && !others?.plugins.has(p)) problems.push(error(rel, `unknown plugin ${p}${others ? " (in no listed collection)" : ""}`))
     const dup = t.value.plugins.filter((p, i) => t.value.plugins.indexOf(p) !== i)
     if (dup.length) problems.push(warning(rel, `plugin listed twice: ${[...new Set(dup)].join(", ")}`))
     toolboxes.push({ name: f.slice(0, -5), plugins: t.value.plugins })
   }
-  const used = new Set(toolboxes.flatMap((t) => t.plugins))
+  const used = new Set([...toolboxes.flatMap((t) => t.plugins), ...(others?.used ?? [])])
   for (const p of pluginNames) if (!used.has(p)) problems.push(warning(`plugins/${p}`, "in no toolbox (`tbx add-plugin <toolbox> <plugin>`, or drop it)"))
 
   // Recipes: their sources exist and their parts do not collide. Authored plugins: the package check on disk.

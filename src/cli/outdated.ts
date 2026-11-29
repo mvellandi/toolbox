@@ -2,7 +2,7 @@ import { Console, Effect } from "effect"
 import { Command } from "effect/cli"
 import type { AddedRow, CatalogRow, FollowRow, ManifestRow, Row, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { outdatedRows } from "../curation/outdated.ts"
-import { json, store, withCollection } from "./shared.ts"
+import { json, store, perCollection } from "./shared.ts"
 
 const CLASS_WORD: Record<string, string> = { ready: "ready", review: "needs review", kept: "kept", current: "up to date" }
 const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
@@ -95,5 +95,5 @@ export const outdated = Command.make(
     }
     yield* printRows(rows)
     yield* Console.log(`\n${summary(rows)}`)
-  }, withCollection)
+  }, perCollection({ writable: true }))
 ).pipe(Command.withDescription("What changed upstream since each import, from the source cache (no network)"))

@@ -6,7 +6,7 @@ import { CliError } from "effect/cli"
 import { cacheDir } from "../acquisition/cache.ts"
 import type { Entry } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { clone, fetchBranches, fetchObjects, fileAt, Git, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
+import { clone, fetchBranches, fetchObjects, fileAt, Git, listFiles, objectExists, objectId, resolveCommit, unreadable } from "../acquisition/git.ts"
 import { discover } from "../packages/inspect.ts"
 import type { Source } from "../store/schema.ts"
 import { accessOf, withSchema } from "../store/schema.ts"
@@ -23,18 +23,25 @@ const NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
 /** A blobless clone of `url` in the source cache (fetched again when there), and its newest commit. */
-export const probe = Effect.fnUntraced(function*(url: string, fetch: boolean) {
+export const probe = Effect.fnUntraced(function*(target: string, fetch: boolean) {
+  let url = target
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  if (!/^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(url)) return yield* refuse(`${url}: not a git URL (https, ssh or file)`)
+  // A local folder that is a git repository is read through git, at its last commit.
+  if (!/^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(url)) {
+    const dir = path.resolve(url.replace(/^~(?=\/|$)/, process.env.HOME ?? "~"))
+    if (!(yield* fs.exists(dir))) return yield* refuse(`${url}: not a git URL (https, ssh or file) or an existing folder`)
+    if (!(yield* fs.exists(path.join(dir, ".git")))) return yield* refuse(`${dir} is not a git repository. To use a folder as it is, add it to your collections: \`tbx collection add ${url}\``)
+    url = `file://${dir}`
+  }
   const repo = path.join(yield* cacheDir, `.import-${createHash("sha256").update(url).digest("hex").slice(0, 16)}.git`)
   const present = yield* fs.exists(repo)
   if (!fetch && !present) return yield* refuse(`${url} is not in the cache (offline)`)
-  if (fetch) yield* (present ? fetchBranches(repo) : clone(url, repo)).pipe(Effect.mapError((e) => new ImportRefused({ reason: `cannot fetch ${url}: ${e.reason}` })))
+  if (fetch) yield* (present ? fetchBranches(repo) : clone(url, repo)).pipe(Effect.mapError((e) => new ImportRefused({ reason: unreadable(url, e.reason) })))
   const head = yield* resolveCommit(repo, "HEAD")
   if (Option.isNone(head)) return yield* refuse(`${url}: the repository has no commits`)
   const collection = Option.isSome(yield* objectId(repo, head.value, COLLECTION_FILE))
-  return { repo, head: head.value, collection }
+  return { repo, head: head.value, collection, url }
 })
 
 // ---------- a collection ----------
@@ -76,7 +83,7 @@ export const copyCollection = Effect.fnUntraced(function*(url: string, repo: str
   // Adapters decide where a token goes: never taken from someone else's collection.
   const adapters = read.folder.filter((e) => e.path.startsWith("adapters/")).map((e) => e.path)
   const id = `c-${randomBytes(6).toString("hex")}`
-  const { $schema: _s, id: _i, from: _f, publish: _p, exportedFrom: _e, ...rest } = meta
+  const { $schema: _s, id: _i, from: _f, ...rest } = meta
   const header = withSchema("collection", { ...rest, format: COLLECTION_FORMAT, id, from: { url, commit: head } })
   const entries: Array<Entry> = [
     ...read.folder.filter((e) => e.path !== COLLECTION_FILE && !e.path.startsWith("adapters/")),

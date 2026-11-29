@@ -6,7 +6,7 @@ import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cachedSource } from "../acquisition/cache.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { Git, objectId } from "../acquisition/git.ts"
+import { Git, objectId, pullFastForward } from "../acquisition/git.ts"
 import { refreshNpm } from "../acquisition/npm.ts"
 import { describe } from "../curation/build.ts"
 import { EditRefused, sourceHead } from "../curation/edit.ts"
@@ -20,7 +20,7 @@ import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { addedNote, manifestNote, serverNote, skillNotes, summary } from "./outdated.ts"
-import { json, store, withCollection } from "./shared.ts"
+import { inCollection, json, store, withCollection } from "./shared.ts"
 
 
 /** Fetches each source; a source that cannot be fetched is reported, the others go on. */
@@ -37,18 +37,27 @@ export const update = Command.make(
   { json, store },
   Effect.fn("update")(function*({ json }) {
     const s = yield* Store
+    // Followed collections first: they may bring new sources.
+    for (const m of s.members.filter((x) => x.followed)) {
+      const url = Option.match(m.from, { onNone: () => m.root, onSome: (f) => f.url })
+      const r = yield* pullFastForward(m.root).pipe(Effect.as("updated"), Effect.catchTag("FetchFailed", (e) => Effect.succeed(`not updated: ${e.reason}`)))
+      if (!json) yield* Console.log(`Followed collection ${url}: ${r}.`)
+    }
     const ids = Object.keys(yield* s.sources)
     const failures = yield* fetchSources(ids)
     yield* prefetchFollowed()
     const pins = yield* serverPins
     yield* refreshNpm([...pins.map((p) => p.package), ...(yield* installers).map((i) => i.package)])
-    const rows = yield* outdatedRows()
+    // What changed, per collection the user edits (a followed one changes upstream).
+    const own = s.members.filter((m) => !m.followed)
+    const rows = []
+    for (const m of own) rows.push({ collection: m.root, rows: yield* inCollection(m)(outdatedRows()) })
     if (json) {
-      yield* Console.log(JSON.stringify(rows, null, 2))
+      yield* Console.log(JSON.stringify(own.length === 1 ? rows[0]!.rows : rows, null, 2))
     } else {
       yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
       for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
-      yield* Console.log(summary(rows))
+      for (const r of rows) yield* Console.log(`${own.length > 1 ? `${r.collection}: ` : ""}${summary(r.rows)}`)
     }
   }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
@@ -70,19 +79,18 @@ const ask = (question: string) =>
     }
   })
 
-export const upgrade = Command.make(
-  "upgrade",
-  {
-    names: Argument.String("plugin-or-server").pipe(Argument.withDescription("Plugins or servers to upgrade (default: all)"), Argument.variadic()),
-    reviewed: Flag.Boolean("reviewed").pipe(Flag.withDescription("Also apply what needs review (after you read it)"), Flag.withDefault(false)),
-    review: Flag.Boolean("review").pipe(Flag.withDescription("Let the configured model reviewer read what needs review"), Flag.withDefault(false)),
-    preview: Flag.Boolean("preview").pipe(Flag.withDescription("Show what would be applied; change nothing"), Flag.withDefault(false)),
-    diff: Flag.Boolean("diff").pipe(Flag.withDescription("Show the upstream diffs"), Flag.withDefault(false)),
-    yes: Flag.Boolean("yes").pipe(Flag.withDescription("Apply without asking (after the user approved)"), Flag.withDefault(false)),
-    noCommit: Flag.Boolean("no-commit").pipe(Flag.withDescription("Leave the changes uncommitted"), Flag.withDefault(false)),
-    store
-  },
-  Effect.fn("upgrade")(function*({ names, reviewed, review, preview, diff, yes, noCommit }) {
+interface UpgradeInput {
+  readonly names: ReadonlyArray<string>
+  readonly reviewed: boolean
+  readonly review: boolean
+  readonly preview: boolean
+  readonly diff: boolean
+  readonly yes: boolean
+  readonly noCommit: boolean
+}
+
+/** `tbx upgrade` in one collection. */
+const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview, diff, yes, noCommit }: UpgradeInput) {
     const s = yield* Store
     const git = yield* Git
     const fs = yield* FileSystem.FileSystem
@@ -343,6 +351,36 @@ export const upgrade = Command.make(
     const servers = apply.filter((i) => i.kind === "server").map((i) => (i as ServerRow).id)
     if (users.length || servers.length) {
       yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
+    }
+})
+
+export const upgrade = Command.make(
+  "upgrade",
+  {
+    names: Argument.String("plugin-or-server").pipe(Argument.withDescription("Plugins or servers to upgrade (default: all)"), Argument.variadic()),
+    reviewed: Flag.Boolean("reviewed").pipe(Flag.withDescription("Also apply what needs review (after you read it)"), Flag.withDefault(false)),
+    review: Flag.Boolean("review").pipe(Flag.withDescription("Let the configured model reviewer read what needs review"), Flag.withDefault(false)),
+    preview: Flag.Boolean("preview").pipe(Flag.withDescription("Show what would be applied; change nothing"), Flag.withDefault(false)),
+    diff: Flag.Boolean("diff").pipe(Flag.withDescription("Show the upstream diffs"), Flag.withDefault(false)),
+    yes: Flag.Boolean("yes").pipe(Flag.withDescription("Apply without asking (after the user approved)"), Flag.withDefault(false)),
+    noCommit: Flag.Boolean("no-commit").pipe(Flag.withDescription("Leave the changes uncommitted"), Flag.withDefault(false)),
+    store
+  },
+  Effect.fn("upgrade")(function*(input) {
+    // Each collection the user edits, in turn; named plugins and servers in the collection that holds them.
+    const u = yield* Store
+    if (u.members.length === 1) return yield* upgradeIn(input)
+    const holders = new Map<string, Array<string>>()
+    for (const n of input.names) {
+      const m = Option.getOrUndefined(yield* u.memberOf("plugin", n)) ?? Option.getOrUndefined(yield* u.memberOf("server", n))
+      if (!m) return yield* new EditRefused({ reason: `${n} is neither a plugin with a recipe nor a pinned server in a listed collection` })
+      holders.set(m.root, [...(holders.get(m.root) ?? []), n])
+    }
+    for (const m of u.members.filter((x) => !x.followed)) {
+      const here = holders.get(m.root) ?? []
+      if (input.names.length && !here.length) continue
+      yield* Console.log(`\n== ${m.root}`)
+      yield* inCollection(m)(upgradeIn({ ...input, names: here }))
     }
   }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Apply upstream changes to the collection's recipes: what is ready, and what you or the reviewer reviewed; commits, never pushes"))

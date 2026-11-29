@@ -122,6 +122,22 @@ const network = (what: string, repo: string, args: ReadonlyArray<string>, stdin?
 export const clone = (url: string, repo: string) =>
   network(url, ".", ["clone", "--quiet", "--bare", "--filter=blob:none", url, repo])
 
+/** A full working clone (a followed collection: small, read as files). */
+export const cloneWorking = (url: string, dir: string) =>
+  network(url, ".", ["clone", "--quiet", "--depth", "1", url, dir])
+
+/**
+ * Says what a failed fetch most likely means when the repository cannot be read: a private
+ * repository, or one that does not exist, looks the same to git.
+ */
+export const unreadable = (url: string, reason: string) =>
+  /not found|could not read|authentication|permission denied|access|repository exists|does not exist|403|401|terminal prompts disabled/i.test(reason)
+    ? `cannot read ${url}: it is private, or you have no access, or it does not exist. Ask its owner for access, or use a local folder. (git: ${reason})`
+    : `cannot fetch ${url}: ${reason}`
+
+/** Fast-forwards a working clone (a followed collection) to its origin's branch. */
+export const pullFastForward = (repo: string) => network(repo, repo, ["pull", "--quiet", "--ff-only"])
+
 /** Updates every branch of a blobless clone from its origin. */
 export const fetchBranches = (repo: string) =>
   network(repo, repo, ["fetch", "--quiet", "--prune", "--filter=blob:none", "origin", "+refs/heads/*:refs/heads/*"])

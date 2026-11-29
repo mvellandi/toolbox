@@ -44,7 +44,7 @@ export const sourceHead = Effect.fnUntraced(function*(id: string, fetch: boolean
   const present = yield* fs.exists(repo)
   if (src.api) {
     if (fetch) {
-      const adapter = yield* loadAdapter(src.api, collectionRoot(store))
+      const adapter = yield* loadAdapter(src.api, collectionRoot(Option.getOrElse(yield* store.memberOf("source", id), () => store)))
       const r = yield* fetchVendor(id, adapter.adapter)
       if (r.unavailable.length) yield* Console.error(`${id}: not available to this token: ${r.unavailable.join("; ")}`)
     } else if (!present) return yield* refuse(`${id}: no snapshot in the cache (offline)`)
@@ -201,7 +201,7 @@ export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: bo
   if (!all.some((r) => r.plugin === plugin)) {
     return yield* refuse((yield* store.pluginNames).includes(plugin) ? `${plugin} is authored (no recipe.json); nothing to adapt` : `unknown plugin: ${plugin}`)
   }
-  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: Option.some(store.root) })
+  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: collectionRoot(store) })
   const c = settled.changed.find((x) => x.plugin === plugin)
   return { parts: c?.parts ?? [], version: c?.version, users: yield* toolboxesWith(plugin), writes: c?.parts.length ? settled.writes : [] }
 })
@@ -255,7 +255,7 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
   next = replaceRecipe(next, { plugin: into, recipe: dstRecipe, manifest: dstManifest })
   const touched = new Set([into, ...(emptied ? [] : [from])])
   const bump = new Set([...(created ? [] : [into]), ...(emptied ? [] : [from])])
-  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch, collectionRoot: Option.some(store.root) })
+  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch, collectionRoot: collectionRoot(store) })
 
   // Toolboxes keep every skill: the target joins each toolbox that has the source plugin.
   const writes: Array<Write> = [...(created ? [{ path: `plugins/${into}/plugin.json`, data: dstManifest }] : []), ...settled.writes]

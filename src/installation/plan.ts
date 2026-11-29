@@ -18,6 +18,7 @@ import { NAME_RE } from "../packages/formats.ts"
 import { inspect } from "../packages/inspect.ts"
 import { errors as problemErrors, render } from "../packages/problem.ts"
 import { serverId, Store } from "../store/store.ts"
+import type { StoreApi } from "../store/store.ts"
 import type { Op } from "./journal.ts"
 import { wouldChange } from "./journal.ts"
 import type { Pin } from "./pin.ts"
@@ -337,26 +338,36 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const names: Array<string> = []
   for (const t of want.toolboxes) for (const p of (yield* store.toolbox(t)).plugins) if (!names.includes(p)) names.push(p)
   const plugins: Array<LoadedPlugin> = []
+  const holders = new Map<string, StoreApi>()
   for (const n of names) {
     if (o.skip?.has(n)) continue
-    const dir = yield* store.contentsDir(n, o.leave?.get(n))
+    const holder = yield* store.memberOf("plugin", n)
+    if (Option.isNone(holder)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
+    holders.set(n, holder.value)
+    const dir = yield* holder.value.contentsDir(n, o.leave?.get(n))
     if (Option.isNone(dir)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
     const p = loadPlugin(n, dir.value, warnings)
     if (p instanceof PlanRefused) return yield* fail(p)
-    plugins.push({ ...p, build: dir.value !== path.join(store.root, "plugins", n) ? path.basename(dir.value) : undefined })
+    plugins.push({ ...p, build: dir.value !== path.join(holder.value.root, "plugins", n) ? path.basename(dir.value) : undefined })
   }
-  // An imported collection's MCP servers run only as the user approved them (server-review.ts).
+  // MCP servers of a collection that is someone else's (imported or followed) run only as the user
+  // approved them (server-review.ts); approvals are kept per collection.
   const review: Array<{ server: string; summary: string }> = []
-  const approved = Option.isSome(store.from) ? yield* approvedServers(store.id) : undefined
-  if (approved) {
-    for (const [i, p] of plugins.entries()) {
-      const kept: Record<string, Declared> = {}
-      for (const [n, s] of Object.entries(p.servers)) {
-        if (approved(`${p.name}/${n}`, serverDigest(s))) kept[n] = s
-        else review.push({ server: `${p.name}/${n}`, summary: serverSummary(s) })
-      }
-      plugins[i] = { ...p, servers: kept }
+  const approvals = new Map<string, (server: string, digest: string) => boolean>()
+  const approvedIn = Effect.fnUntraced(function*(m: StoreApi) {
+    if (Option.isNone(m.from)) return undefined
+    if (!approvals.has(m.id)) approvals.set(m.id, yield* approvedServers(m.id))
+    return approvals.get(m.id)
+  })
+  for (const [i, p] of plugins.entries()) {
+    const approved = yield* approvedIn(holders.get(p.name)!)
+    if (!approved) continue
+    const kept: Record<string, Declared> = {}
+    for (const [n, s] of Object.entries(p.servers)) {
+      if (approved(`${p.name}/${n}`, serverDigest(s))) kept[n] = s
+      else review.push({ server: `${p.name}/${n}`, summary: serverSummary(s) })
     }
+    plugins[i] = { ...p, servers: kept }
   }
   const seen = new Map<string, string>()
   for (const p of plugins) {
@@ -366,13 +377,14 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     }
   }
 
-  // Project servers: defined in the collection, resolved against this machine's environment.
-  const catalog = Option.getOrUndefined(yield* store.catalog)
+  // Project servers: defined in a collection (reviewed in its catalog), resolved against this machine's environment.
   const projectServers: Record<string, Concrete> = {}
   const pending: Record<string, Array<string>> = {}
   for (const id of want.servers) {
-    const d = loadServer(store.root, id, catalog)
+    const holder = Option.getOrElse(yield* store.memberOf("server", id), () => store)
+    const d = loadServer(holder.root, id, Option.getOrUndefined(yield* holder.catalog))
     if (d instanceof PlanRefused) return yield* fail(d)
+    const approved = yield* approvedIn(holder)
     if (approved && !approved(id, serverDigest({ server: d.def.server, env: d.def.env }))) {
       review.push({ server: id, summary: serverSummary(d.def.server) })
       continue
@@ -584,8 +596,9 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const receiptBase = {
     format: 1 as const,
     collection: { id: store.id, root: store.root },
+    ...(store.members.length > 1 && { collections: store.members.map((m) => ({ id: m.id, root: m.root })) }),
     toolboxes: [...want.toolboxes],
-    plugins: plugins.map((p) => ({ name: p.name, version: p.version, ...(p.build && { build: p.build }), skills: [...p.skills], servers: Object.keys(p.servers) })),
+    plugins: plugins.map((p) => ({ name: p.name, version: p.version, ...(p.build && { build: p.build }), ...(store.members.length > 1 && { collection: holders.get(p.name)!.id }), skills: [...p.skills], servers: Object.keys(p.servers) })),
     servers: Object.fromEntries(want.servers.map((id) => [id, pending[id] ? { pending: pending[id]! } : {}])),
     owned: { paths: wantedPaths, createdFiles: [...createdFiles].sort(), createdDirs: [...createdDirs].sort(), mcp },
     skipped,

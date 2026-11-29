@@ -1,5 +1,5 @@
-// Known collections by name (docs/design/sharing-collections.md, B1): the names tbx ships, and
-// the user's own under "collections" in $XDG_CONFIG_HOME/toolbox/config.json. A config name never
+// Known collections by name (docs/design/sharing-collections.md, B1 and F1): the names tbx ships,
+// and the user's own under "names" in $XDG_CONFIG_HOME/toolbox/config.json. A config name never
 // overrides a shipped one.
 import { Config, Effect, FileSystem, Option, Path } from "effect"
 
@@ -20,7 +20,7 @@ const configNames = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
   const text = yield* fs.readFileString(yield* configFile).pipe(Effect.orElseSucceed(() => ""))
   try {
-    const c = (JSON.parse(text) as { collections?: unknown }).collections
+    const c = (JSON.parse(text) as { names?: unknown }).names
     return c && typeof c === "object" ? Object.fromEntries(Object.entries(c).filter(([, v]) => typeof v === "string")) as Record<string, string> : {}
   } catch {
     return {} as Record<string, string>

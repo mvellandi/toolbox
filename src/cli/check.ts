@@ -1,10 +1,12 @@
-// `tbx check`: the collection's consistency, as problems (text, or JSON with --json).
+// `tbx check`: the consistency of each listed collection, as problems (text, or JSON with --json).
 import { Console, Effect, Schema } from "effect"
 import { CliError, Command } from "effect/cli"
 import { checkCollection } from "../curation/check.ts"
-import { errors, render, warnings } from "../packages/problem.ts"
+import type { Problem } from "../packages/problem.ts"
+import { error, errors, render, warnings } from "../packages/problem.ts"
 import { Store } from "../store/store.ts"
-import { json, store, withCollection } from "./shared.ts"
+import type { ItemKind } from "../store/store.ts"
+import { inCollection, json, store, withCollection } from "./shared.ts"
 
 export class CheckFailed extends Schema.TaggedError<CheckFailed>()("CheckFailed", { errors: Schema.Number }) {
   override get [CliError.userMessage]() {
@@ -16,14 +18,50 @@ export const check = Command.make(
   "check",
   { json, store },
   Effect.fn("check")(function*({ json: asJson }) {
-    const problems = yield* checkCollection()
-    if (asJson) yield* Console.log(JSON.stringify(problems, null, 2))
+    const u = yield* Store
+    const results: Array<{ collection: string; problems: ReadonlyArray<Problem> }> = []
+    if (u.members.length === 1) results.push({ collection: u.root, problems: yield* checkCollection() })
     else {
-      for (const p of problems) yield* Console.log(render(p))
-      const e = errors(problems).length, w = warnings(problems).length
-      yield* Console.log(problems.length ? `\n${(yield* Store).root}: ${e} error(s), ${w} warning(s).` : `${(yield* Store).root}: no problems.`)
+      // Names are unique across the listed collections (the first one wins at install).
+      const clashes: Array<Problem> = []
+      const where = new Map<string, string>()
+      const names = (kind: ItemKind, ns: ReadonlyArray<string>, root: string) => {
+        for (const n of ns) {
+          const k = `${kind} ${n}`
+          if (where.has(k)) clashes.push(error(root, `${kind} ${n} is also in ${where.get(k)}; names must be unique across the listed collections`))
+          else where.set(k, root)
+        }
+      }
+      const plugins = new Map<string, ReadonlyArray<string>>(), used = new Map<string, ReadonlyArray<string>>()
+      for (const m of u.members) {
+        const ps = yield* m.pluginNames
+        plugins.set(m.root, ps)
+        const tbs = yield* m.toolboxNames
+        const defs = yield* Effect.forEach(tbs, (t) => m.toolbox(t).pipe(Effect.orElseSucceed(() => ({ plugins: [] as ReadonlyArray<string> }))))
+        used.set(m.root, defs.flatMap((d) => d.plugins))
+        names("toolbox", tbs, m.root)
+        names("plugin", ps, m.root)
+        names("source", Object.keys(yield* m.sources), m.root)
+        names("server", (yield* m.servers).map((d) => d.name), m.root)
+      }
+      for (const m of u.members) {
+        const others = [...plugins].filter(([r]) => r !== m.root)
+        const problems = yield* inCollection(m)(checkCollection({
+          plugins: new Set(others.flatMap(([, ps]) => ps)),
+          used: new Set([...used].filter(([r]) => r !== m.root).flatMap(([, ps]) => ps))
+        }))
+        results.push({ collection: m.root, problems: [...problems, ...clashes.filter((c) => c.path === m.root).map((c) => ({ ...c, path: "" }))] })
+      }
     }
-    const e = errors(problems).length
+    if (asJson) yield* Console.log(JSON.stringify(results.length === 1 ? results[0]!.problems : results, null, 2))
+    else {
+      for (const r of results) {
+        for (const p of r.problems) yield* Console.log(render(p))
+        const e = errors(r.problems).length, w = warnings(r.problems).length
+        yield* Console.log(r.problems.length ? `${r.collection}: ${e} error(s), ${w} warning(s).\n` : `${r.collection}: no problems.`)
+      }
+    }
+    const e = results.reduce((n, r) => n + errors(r.problems).length, 0)
     if (e) return yield* new CheckFailed({ errors: e })
   }, withCollection)
-).pipe(Command.withDescription("Check the collection offline: files, references, builds, the package check, description budgets (writes only the build cache)"))
+).pipe(Command.withDescription("Check each listed collection offline: files, references, builds, the package check, description budgets, names unique across collections (writes only the build cache)"))

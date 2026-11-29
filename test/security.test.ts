@@ -80,7 +80,7 @@ test("a collection you created: servers need no approval; its own adapters are u
   const run = (args: Array<string>) => tbx([...args, "--store", store], m.env)
   assert.equal(run(["use", "design", "--project", m.project, "--no-trust"]).status, 0)
   assert.deepEqual(receipt(m.project).owned.mcp.plugins.claude, ["shapes-geometry"])
-  assert.match(run(["mcp", "approve", "shapes/geometry"]).stdout, /Nothing to approve: this collection is yours\./)
+  assert.match(run(["mcp", "approve", "shapes/geometry"]).stdout, /shapes\/geometry: nothing to approve; it is in a collection of yours/)
 
   write(store, { "adapters/aiforui.json": { format: 1, id: "aiforui" } })
   assert.match(run(["check"]).stdout, /adapters\/aiforui\.json: replaces tbx's own adapter aiforui; tokens for sources using it go where this file says/)
