@@ -2,7 +2,7 @@
 // servers, the pin) and what it has (receipt, harness files) in; the operations
 // for the journaled writer and the next receipt out. It writes nothing, and every refusal
 // happens here, so a refused command leaves the project as it was.
-import { approvedServers, serverDigest, serverSummary } from "./server-review.ts"
+import { approvedServers, pluginServerDigest, serverDigest, serverSummary } from "./server-review.ts"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -11,6 +11,7 @@ import { Effect, Option, Schema } from "effect"
 import { CliError } from "effect/cli"
 import { parse as parseToml } from "smol-toml"
 import type { Entry, Folder } from "../acquisition/folder.ts"
+import { digest } from "../acquisition/folder.ts"
 import { toolboxContents } from "../curation/contents.ts"
 import type { Concrete, Declared, Owner } from "../harness/mcp.ts"
 import { claudeEntry, codexEntry, concreteServer, ENV_REF, kimiDisabled, kimiEntry, serverProblem, setTomlBlock, TOML_MARKERS } from "../harness/mcp.ts"
@@ -74,7 +75,7 @@ export interface LoadedPlugin {
 }
 
 /** A plugin folder read into memory and checked (Agent Plugins 1.0). */
-const loadPlugin = (name: string, dir: string, warnings: Array<string>): LoadedPlugin | PlanRefused => {
+export const loadPlugin = (name: string, dir: string, warnings: Array<string>): LoadedPlugin | PlanRefused => {
   const errors: Array<string> = []
   const manifest = readJsonFile(path.join(dir, "plugin.json"), `plugin ${name}: plugin.json`)
   if (manifest instanceof PlanRefused) return manifest
@@ -356,15 +357,16 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const approvals = new Map<string, (server: string, digest: string) => boolean>()
   const approvedIn = Effect.fnUntraced(function*(m: StoreApi) {
     if (Option.isNone(m.from)) return undefined
-    if (!approvals.has(m.id)) approvals.set(m.id, yield* approvedServers(m.id))
-    return approvals.get(m.id)
+    const origin = m.from.value.url
+    if (!approvals.has(origin)) approvals.set(origin, yield* approvedServers(origin))
+    return approvals.get(origin)
   })
   for (const [i, p] of plugins.entries()) {
     const approved = yield* approvedIn(holders.get(p.name)!)
     if (!approved) continue
     const kept: Record<string, Declared> = {}
     for (const [n, s] of Object.entries(p.servers)) {
-      if (approved(`${p.name}/${n}`, serverDigest(s))) kept[n] = s
+      if (approved(`${p.name}/${n}`, pluginServerDigest(s, digest(p.folder)))) kept[n] = s
       else review.push({ server: `${p.name}/${n}`, summary: serverSummary(s) })
     }
     plugins[i] = { ...p, servers: kept }

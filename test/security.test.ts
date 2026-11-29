@@ -105,3 +105,70 @@ test("imported collection: its own vendor adapters are never used", () => {
   assert.match(approve.stderr, /unknown adapter vendor \(known: aiforui, interfacecraft\)/)
   assert.match(run(["check"]).stdout, /adapters\/vendor\.json: not used: this collection was imported/)
 })
+
+test("collection paths and source ids that would leave their folder are refused; nothing outside is written", () => {
+  const store = imported()
+  const outside = path.join(path.dirname(store), "sentinel")
+  fs.writeFileSync(outside, "untouched\n")
+  const words = JSON.parse(fs.readFileSync(path.join(store, "plugins/words/recipe.json"), "utf8")) as { parts: Array<Record<string, unknown>> }
+  words.parts[0]!.to = "../../../sentinel"
+  write(store, { "plugins/words/recipe.json": words })
+  const m = machine("tbx-escape-")
+  const check = tbx(["check", "--store", store], m.env)
+  assert.notEqual(check.status, 0)
+  assert.match(check.stdout + check.stderr, /a relative path inside the folder/)
+  assert.notEqual(tbx(["use", "writing", "--project", m.project, "--no-trust", "--store", store], m.env).status, 0)
+
+  words.parts[0]!.to = "skills/edit"
+  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
+  write(store, { "plugins/words/recipe.json": words, "sources.json": { sources: { ...sources.sources, "../../evil": { url: "https://example.com/x" } } } })
+  assert.match(tbx(["check", "--store", store], m.env).stdout, /error: sources\.json: sources\.\.\.\/\.\.\/evil: not allowed here/)
+  assert.equal(fs.readFileSync(outside, "utf8"), "untouched\n")
+})
+
+test("git URLs from a collection or a config name: only https, ssh and file, never an option or another transport", () => {
+  const store = imported()
+  const root = path.dirname(store)
+  const sentinel = path.join(root, "pwned")
+  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
+  write(store, {
+    "sources.json": { sources: { ...sources.sources, evil: { url: `ext::sh -c touch% ${sentinel}` }, dash: { url: `--upload-pack=touch ${sentinel}` } } },
+    "plugins/bad/plugin.json": { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "bad", version: "0.1.0" },
+    "plugins/bad/recipe.json": { parts: [{ source: "evil", path: "x", to: "skills/x", revision: "1".repeat(40) }, { source: "dash", path: "y", to: "skills/y", revision: "1".repeat(40) }] }
+  })
+  const m = machine("tbx-transport-")
+  const build = tbx(["build", "bad", "--store", store], m.env)
+  assert.notEqual(build.status, 0)
+  assert.match(build.stdout + build.stderr, /is not a git URL tbx uses/)
+  write(path.join(root, "config", "toolbox"), { "config.json": { names: { evil: `--upload-pack=touch ${sentinel}` } } })
+  const add = tbx(["collection", "add", "evil"], { ...m.env, XDG_CONFIG_HOME: path.join(root, "config") })
+  assert.notEqual(add.status, 0)
+  assert.match(add.stderr, /is not a git URL tbx uses/)
+  assert.equal(fs.existsSync(sentinel), false)
+})
+
+test("an approval belongs to the collection's origin, and covers the plugin code a server runs", () => {
+  // A plugin whose server runs its own script.
+  const store = storeFixture((files) => {
+    files["toolbox-collection.json"] = { ...(files["toolbox-collection.json"] as object), from: FROM }
+    files["plugins/tools/plugin.json"] = { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "tools", version: "0.1.0", description: "Tools." }
+    files["plugins/tools/mcp.json"] = { $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", mcpServers: { run: { type: "stdio", command: "./server.mjs", args: [] } } }
+    files["plugins/tools/server.mjs"] = "console.log('v1')\n"
+    files["toolboxes/tools.json"] = { name: "tools", plugins: ["tools"] }
+  }, "tbx-origin-").store
+  const m = machine("tbx-origin-machine-")
+  const run = (args: Array<string>) => tbx([...args, "--store", store], m.env)
+  assert.match(run(["use", "tools", "--project", m.project, "--no-trust"]).stdout, /MCP server tools\/run needs your review/)
+  assert.match(run(["mcp", "approve", "tools/run"]).stdout, /It runs code shipped in plugin tools: this approval covers the plugin as it is now/)
+  assert.doesNotMatch(run(["sync", "--project", m.project, "--no-trust"]).stdout, /needs your review/)
+
+  // The script changes, the definition does not: held again.
+  write(store, { "plugins/tools/server.mjs": "console.log('v2')\n" })
+  assert.match(run(["sync", "--project", m.project, "--no-trust"]).stdout, /MCP server tools\/run needs your review/)
+  assert.equal(run(["mcp", "approve", "tools/run"]).status, 0)
+
+  // Another origin with the same collection id does not share the approval.
+  const meta = JSON.parse(fs.readFileSync(path.join(store, "toolbox-collection.json"), "utf8")) as Record<string, unknown>
+  write(store, { "toolbox-collection.json": { ...meta, from: { url: "https://git.example/other/collection.git", commit: "2".repeat(40) } } })
+  assert.match(run(["sync", "--project", m.project, "--no-trust"]).stdout, /MCP server tools\/run needs your review/)
+})

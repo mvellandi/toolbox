@@ -15,12 +15,13 @@ import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installati
 import type { Op } from "../installation/journal.ts"
 import type { Pin } from "../installation/pin.ts"
 import { toolboxList } from "../installation/pin.ts"
-import { mainCheckout, plan, PlanRefused, trustOps } from "../installation/plan.ts"
+import { loadPlugin, mainCheckout, plan, PlanRefused, trustOps } from "../installation/plan.ts"
 import type { Environment, Want } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import type { Receipt } from "../installation/receipt.ts"
 import { emptyHarness } from "../installation/receipt.ts"
-import { approveServer, serverDigest, serverSummary } from "../installation/server-review.ts"
+import { approveServer, pluginServerDigest, runsBundledCode, serverDigest, serverSummary } from "../installation/server-review.ts"
+import { digest } from "../acquisition/folder.ts"
 import { statusLines } from "../installation/status.ts"
 import { adapterRoots, Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
@@ -278,7 +279,7 @@ const serverDefinition = Effect.fnUntraced(function*(name: string) {
     const holder = /^[a-z0-9][a-z0-9.-]*$/.test(name) ? yield* s.memberOf("server", name) : Option.none()
     const def = Option.isSome(holder) ? readJson(path.join(holder.value.root, "servers", `${name}.json`)) : undefined
     if (!def || Option.isNone(holder)) return yield* new PlanRefused({ reason: `unknown MCP server: ${name} (see \`tbx mcp list\`, or <plugin>/<server> for a plugin's server)` })
-    return { definition: { server: def.server, env: def.env }, server: def.server, holder: holder.value }
+    return { digest: serverDigest({ server: def.server, env: def.env }), definition: { server: def.server, env: def.env }, server: def.server, holder: holder.value }
   }
   const plugin = name.slice(0, slash), server = name.slice(slash + 1)
   const holder = yield* s.memberOf("plugin", plugin)
@@ -290,7 +291,11 @@ const serverDefinition = Effect.fnUntraced(function*(name: string) {
   if (Option.isNone(dir)) return yield* new PlanRefused({ reason: `unknown plugin: ${plugin}` })
   const def = (readJson(path.join(dir.value, "mcp.json"))?.mcpServers as Record<string, unknown> | undefined)?.[server]
   if (def === undefined) return yield* new PlanRefused({ reason: `plugin ${plugin} has no MCP server ${server}` })
-  return { definition: def, server: def, holder: holder.value }
+  // As the planner sees it: a server that runs the plugin's own code is approved with that code.
+  const loaded = loadPlugin(plugin, dir.value, [])
+  if (loaded instanceof PlanRefused) return yield* loaded
+  const code = runsBundledCode(def) ? ` It runs code shipped in plugin ${plugin}: this approval covers the plugin as it is now (any change to it needs a new approval).` : ""
+  return { digest: pluginServerDigest(def, digest(loaded.folder)), definition: def, server: def, holder: holder.value, code }
 })
 
 const mcpApprove = Command.make(
@@ -304,9 +309,9 @@ const mcpApprove = Command.make(
         yield* Console.log(`${name}: nothing to approve; it is in a collection of yours (${d.holder.root}). Only the MCP servers of an imported or followed collection wait for approval.`)
         continue
       }
-      yield* approveServer(d.holder.id, name, serverDigest(d.definition))
+      yield* approveServer(d.holder.from.value.url, name, d.digest)
       approved++
-      yield* Console.log(`Approved MCP server ${name} (from ${d.holder.from.value.url}), exactly as defined:\n${JSON.stringify(d.definition, null, 2)}\nIt ${serverSummary(d.server)}. A change to it needs a new approval.`)
+      yield* Console.log(`Approved MCP server ${name} (from ${d.holder.from.value.url}), exactly as defined:\n${JSON.stringify(d.definition, null, 2)}\nIt ${serverSummary(d.server)}. A change to it needs a new approval.${"code" in d ? d.code : ""}`)
     }
     if (approved) yield* Console.log("Run `tbx sync` in the projects that use it.")
   }, withCollection)

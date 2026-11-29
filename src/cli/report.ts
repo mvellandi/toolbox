@@ -1,6 +1,6 @@
 // `tbx report`: an agent reports what it lacks (logged in the project for `doctor`, with advice),
-// or friction with a skill (logged in the collection's friction.jsonl, the evidence that starts a
-// plugin review).
+// or friction with a skill (logged in tbx's state, friction.jsonl: the user's own notes, the evidence
+// that starts a plugin review; never in a collection, which may be public).
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -49,7 +49,8 @@ export const report = Command.make(
     if (Option.isSome(skill)) {
       const s = yield* loadCollection(store)
       const name = skill.value.replace(/^.*:/, "")
-      const file = path.join(s.root, "friction.jsonl")
+      // The user's own notes, with project folders: in tbx's state, never in a collection (which may be public).
+      const file = path.join(yield* stateDir, "friction.jsonl")
       if (Option.isNone(note)) {
         const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean) : []
         const hits = lines.flatMap((l) => {
@@ -71,9 +72,10 @@ export const report = Command.make(
       const h = Option.getOrUndefined(harness)?.toLowerCase() ?? detectCaller().harness ?? ""
       const entry = { at: new Date().toISOString(), skill: name, ...(plugins.length && { plugin: plugins.join(",") }), ...(h && { harness: h }), folder: dir, note: note.value }
       try {
-        fs.appendFileSync(file, JSON.stringify(entry) + "\n")
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+        fs.appendFileSync(file, JSON.stringify(entry) + "\n", { mode: 0o600 })
       } catch {
-        yield* Console.log(`Could not write to the collection (${file}); a sandbox may block it. Ask the user to run:\n  tbx report --skill ${name} --note ${JSON.stringify(note.value)}`)
+        yield* Console.log(`Could not write ${file}; a sandbox may block it. Ask the user to run:\n  tbx report --skill ${name} --note ${JSON.stringify(note.value)}`)
         return
       }
       yield* Console.log(`Recorded friction with ${plugins.length ? `${plugins.join(",")}/` : ""}${name} in ${file}.`)

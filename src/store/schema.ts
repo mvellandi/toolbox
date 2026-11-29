@@ -15,12 +15,22 @@ const SchemaRef = Schema.optionalKey(Schema.String).annotate({ description: "The
 
 const Names = Schema.Array(Schema.String)
 
+/**
+ * Names and paths from a collection become paths on disk (caches, builds, projects); a collection
+ * can come from someone else, so they are checked when it is read.
+ */
+export const ID_RE = /^[a-z0-9][a-z0-9._-]*$/
+/** A relative path inside a folder: no empty, `.` or `..` segment, no backslash. */
+export const SAFE_PATH_RE = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\\0]+(?:\/[^/\\\0]+)*$/
+export const Id = Schema.String.pipe(Schema.check(Schema.isPattern(ID_RE, { message: "lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit" })))
+export const SafePath = Schema.String.pipe(Schema.check(Schema.isPattern(SAFE_PATH_RE, { message: "a relative path inside the folder (no .., no leading /)" })))
+
 /** `toolboxes/<name>.json`: a toolbox, a named list of plugins. */
 export const ToolboxDefinition = Schema.Struct({
   $schema: SchemaRef,
   name: Schema.String.annotate({ description: "The toolbox's name, as projects pin it: the file name without .json" }),
   description: Schema.optionalKey(Schema.String).annotate({ description: "What kind of work it is for" }),
-  plugins: Names.annotate({ description: "Plugins of the collection (plugins/<name>/)" })
+  plugins: Schema.Array(Id).annotate({ description: "Plugins of the collection (plugins/<name>/)" })
 })
 export type ToolboxDefinition = typeof ToolboxDefinition.Type
 
@@ -79,7 +89,7 @@ export type Source = typeof Source.Type
 
 /** A source's access: as recorded, else premium for a vendor source and public for the rest. */
 export const accessOf = (src: Source): Access => src.access ?? (src.api ? "premium" : "public")
-export const SourcesFile = Schema.Struct({ $schema: SchemaRef, sources: Schema.Record(Schema.String, Source) })
+export const SourcesFile = Schema.Struct({ $schema: SchemaRef, sources: Schema.Record(Id, Source) })
 
 /** `servers/<id>.json`: a project-level MCP server. */
 export const ServerDefinition = Schema.Struct({

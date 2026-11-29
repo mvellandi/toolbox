@@ -189,7 +189,7 @@ test("from a collection: use builds what the cache lacks; the receipt names the 
   assert.equal(ok(tbx(["sync", "--project", m.project, "--store", coll], m.env), "sync"), 'Toolbox "box" up to date.\n')
 })
 
-test("report: missing names get advice and a log entry; friction goes to the collection", () => {
+test("report: missing names get advice and a log entry; friction goes to tbx's state, not the collection", () => {
   const s = store()
   const m = machine("tbx-install-report-")
   ok(tbx(["use", "design", "--project", m.project, "--store", s], m.env), "use")
@@ -204,6 +204,8 @@ test("report: missing names get advice and a log entry; friction goes to the col
   assert.match(ok(tbx(["report", "--skill", "design:circle", "--note", "Picked for squares.", "--harness", "claude", "--store", s], m.env), "friction"), /Recorded friction with shapes\/circle in .*friction\.jsonl\./)
   assert.match(ok(tbx(["report", "--skill", "circle", "--store", s], m.env), "list"), /^\d{4}-\d{2}-\d{2} {2}shapes\/circle {2}\(claude\)\n {4}Picked for squares\./)
   assert.equal(ok(tbx(["report", "--skill", "square", "--store", s], m.env), "none"), "No friction logged for square.\n")
+  assert.ok(fs.existsSync(path.join(m.env.XDG_STATE_HOME, "toolbox", "friction.jsonl")))
+  assert.ok(!fs.existsSync(path.join(s, "friction.jsonl")), "nothing written into the collection")
 })
 
 test("trust --stale lists entries of folders that are gone; --prune removes only those", () => {

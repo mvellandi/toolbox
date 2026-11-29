@@ -103,10 +103,20 @@ export const digest = (folder: Folder) => {
   return `t1:${h.digest("hex")}`
 }
 
+/** A relative path with no empty, `.` or `..` segment and no backslash. */
+const SAFE_ENTRY_RE = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^/\\\0]+(?:\/[^/\\\0]+)*$/
+
 /** Writes a folder to `dir` (which must not exist), through a temporary sibling and a rename. */
 export const writeFolder = Effect.fnUntraced(function*(dir: string, folder: Folder) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
+  // Every entry stays inside: a relative path, and never below an entry that is a link.
+  const links = folder.filter((e) => e.mode === "link").map((e) => e.path)
+  for (const e of folder) {
+    if (!SAFE_ENTRY_RE.test(e.path)) return yield* Effect.die(new Error(`refusing to write ${JSON.stringify(e.path)}: not a path inside the folder`))
+    const below = links.find((l) => e.path.startsWith(`${l}/`))
+    if (below) return yield* Effect.die(new Error(`refusing to write ${e.path}: ${below} is a link`))
+  }
   yield* fs.makeDirectory(path.dirname(dir), { recursive: true })
   const tmp = `${dir}.tmp-${process.pid}-${Date.now()}`
   yield* fs.remove(tmp, { recursive: true, force: true })

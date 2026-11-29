@@ -3,13 +3,14 @@
 import { createHash } from "node:crypto"
 import { Schema } from "effect"
 import type { Adapt, Upstream, UpstreamPart } from "./schema.ts"
+import { Id, SafePath } from "./schema.ts"
 
 export const RecipePart = Schema.Struct({
-  source: Schema.String.annotate({ description: "A source id from sources.json" }),
+  source: Id.annotate({ description: "A source id from sources.json" }),
   /** The upstream folder. */
-  path: Schema.String.annotate({ description: "The upstream folder or file" }),
+  path: SafePath.annotate({ description: "The upstream folder or file" }),
   /** Where it goes in the plugin, such as `skills/<name>`. */
-  to: Schema.String.annotate({ description: "Where it goes in the plugin, such as skills/<name>; a different last segment renames a skill" }),
+  to: SafePath.annotate({ description: "Where it goes in the plugin, such as skills/<name>; a different last segment renames a skill" }),
   /** A git commit, or a vendor snapshot (a local identifier). */
   revision: Schema.String.annotate({ description: "A git commit, or a vendor snapshot" }),
   /** What was taken: `git:<tree id>`. */
@@ -24,7 +25,7 @@ const Texts = Schema.Record(Schema.String, Schema.String)
 
 /** The upstream plugin folder a recipe was imported from whole, and the revision its manifest was last taken at. */
 export const Follows = Schema.Struct({
-  source: Schema.String,
+  source: Id,
   path: Schema.String,
   revision: Schema.String
 })

@@ -44,7 +44,8 @@ export class Git extends Context.Service<Git, {
       const exec = (repo: string, args: ReadonlyArray<string>, options: ExecOptions = {}) =>
         Effect.gen(function*() {
           const handle = yield* spawner.spawn(ChildProcess.make("git", ["-C", repo, ...args], {
-            env: { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
+            // Only these transports, whatever a collection says (no ext::, fd:: or git://).
+            env: { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:ssh:file" },
             extendEnv: true,
             stdin: options.stdin ? Stream.succeed(options.stdin) : "ignore",
             killSignal: "SIGKILL"
@@ -118,13 +119,27 @@ const network = (what: string, repo: string, args: ReadonlyArray<string>, stdin?
     if (r.exitCode !== 0) return yield* new FetchFailed({ what, reason: r.stderr.trim().split("\n").at(-1) ?? `git exited with ${r.exitCode}` })
   }).pipe(Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.seconds(2)) }))
 
+/**
+ * A URL git may clone: https, ssh (also `git@host:path`) or file, never anything git could read as
+ * an option. URLs come from collections, which can be someone else's.
+ */
+export const gitUrlProblem = (url: string) =>
+  /^(https:\/\/|ssh:\/\/|file:\/\/)[^\s]+$/.test(url) || /^git@[A-Za-z0-9.-]+:[^\s-][^\s]*$/.test(url)
+    ? undefined
+    : `${JSON.stringify(url)} is not a git URL tbx uses (https://, ssh://, git@host:path or file://)`
+
+const checked = (url: string, run: Effect.Effect<void, FetchFailed, Git>) => {
+  const problem = gitUrlProblem(url)
+  return problem ? Effect.fail(new FetchFailed({ what: url, reason: problem })) : run
+}
+
 /** A bare, blobless clone of `url` at `repo`. */
 export const clone = (url: string, repo: string) =>
-  network(url, ".", ["clone", "--quiet", "--bare", "--filter=blob:none", url, repo])
+  checked(url, network(url, ".", ["clone", "--quiet", "--bare", "--filter=blob:none", "--", url, repo]))
 
 /** A full working clone (a followed collection: small, read as files). */
 export const cloneWorking = (url: string, dir: string) =>
-  network(url, ".", ["clone", "--quiet", "--depth", "1", url, dir])
+  checked(url, network(url, ".", ["clone", "--quiet", "--depth", "1", "--", url, dir]))
 
 /**
  * Says what a failed fetch most likely means when the repository cannot be read: a private
