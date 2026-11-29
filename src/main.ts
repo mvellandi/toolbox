@@ -22,7 +22,7 @@ import { verify } from "./cli/verify.ts"
 declare const TBX_VERSION: string
 
 const tbx = Command.make("tbx").pipe(
-  Command.withDescription("Install curated toolboxes of agent skills and MCP servers into projects"),
+  Command.withDescription("Install curated toolboxes of agent skills and MCP servers into projects. No collection yet? `tbx import tbx` copies a curated one; `tbx collection init` starts an empty one."),
   Command.withSubcommands([
     adaptCommand,
     addPluginCommand,

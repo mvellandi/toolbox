@@ -145,6 +145,17 @@ What is inferred:
   - export refuses while any entry is pending;
   - approving an MCP server is separate from the catalog verdict.
 
+### Built (step 4)
+
+`src/curation/import-url.ts`, `src/store/names.ts`, the `import` command in `src/cli/recipes.ts`.
+
+- **The repository is looked at first.** It is cloned blobless into the source cache as `.import-<hash>.git`; for a new source, that clone becomes the source's cache.
+- **Your own names** go in the config as `"collections": { "<name>": "<git url>" }`.
+- **Where a copy goes:** the location tbx would look for a collection (`--store`, `TOOLBOX_COLLECTION`, the config, `~/toolbox-collection`). It must be new or empty.
+- **The copy's commit** uses the user's git identity. Without one, the files stay uncommitted, and tbx says so.
+- **Recognized licenses:** MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, MPL-2.0, GPL-3.0, AGPL-3.0, Unlicense and CC-BY-4.0, from a root `LICENSE`, `LICENCE` or `COPYING` file, else the `license` of a plugin manifest.
+- **The pending stub** goes under a `## Pending review` heading at the end of `CATALOG.md`. `check` warns about it.
+
 ## C. `tbx collection export --public <dir>`
 
 Writes a public mirror of the collection into a clean staging directory. The mirror is generated, and nobody edits it by hand.

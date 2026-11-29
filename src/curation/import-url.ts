@@ -1,0 +1,201 @@
+// `tbx import <url | name>` (docs/design/sharing-collections.md, section B): look at what a git
+// repository holds, then copy it when it is a collection, or add it as a source and import from it.
+import { createHash, randomBytes } from "node:crypto"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
+import { CliError } from "effect/cli"
+import { cacheDir } from "../acquisition/cache.ts"
+import type { Entry } from "../acquisition/folder.ts"
+import { readFolder } from "../acquisition/folder.ts"
+import { clone, fetchBranches, fetchObjects, fileAt, Git, listFiles, objectExists, objectId, resolveCommit } from "../acquisition/git.ts"
+import { discover } from "../packages/inspect.ts"
+import type { Source } from "../store/schema.ts"
+import { accessOf, withSchema } from "../store/schema.ts"
+import { COLLECTION_FILE, COLLECTION_FORMAT } from "../store/store.ts"
+
+export class ImportRefused extends Schema.TaggedError<ImportRefused>()("ImportRefused", { reason: Schema.String }) {
+  override get [CliError.userMessage]() {
+    return this.reason
+  }
+}
+const refuse = (reason: string) => Effect.fail(new ImportRefused({ reason }))
+
+const NAME_RE = /^[a-z0-9][a-z0-9-]*$/
+const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
+
+/** A blobless clone of `url` in the source cache (fetched again when there), and its newest commit. */
+export const probe = Effect.fnUntraced(function*(url: string, fetch: boolean) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  if (!/^(https:\/\/|ssh:\/\/|git@|file:\/\/)/.test(url)) return yield* refuse(`${url}: not a git URL (https, ssh or file)`)
+  const repo = path.join(yield* cacheDir, `.import-${createHash("sha256").update(url).digest("hex").slice(0, 16)}.git`)
+  const present = yield* fs.exists(repo)
+  if (!fetch && !present) return yield* refuse(`${url} is not in the cache (offline)`)
+  if (fetch) yield* (present ? fetchBranches(repo) : clone(url, repo)).pipe(Effect.mapError((e) => new ImportRefused({ reason: `cannot fetch ${url}: ${e.reason}` })))
+  const head = yield* resolveCommit(repo, "HEAD")
+  if (Option.isNone(head)) return yield* refuse(`${url}: the repository has no commits`)
+  const collection = Option.isSome(yield* objectId(repo, head.value, COLLECTION_FILE))
+  return { repo, head: head.value, collection }
+})
+
+// ---------- a collection ----------
+
+export interface CollectionCopy {
+  readonly dir: string
+  readonly id: string
+  readonly name: string
+  readonly files: number
+  /** Adapters the original had, not copied. */
+  readonly adapters: ReadonlyArray<string>
+  readonly premium: ReadonlyArray<string>
+  readonly servers: number
+  readonly committed: boolean
+}
+
+/** Copies the collection at `head` into `dir` (new or empty) as an independent collection of its own. */
+export const copyCollection = Effect.fnUntraced(function*(url: string, repo: string, head: string, dir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const git = yield* Git
+  if ((yield* fs.exists(dir)) && (yield* fs.readDirectory(dir)).length) return yield* refuse(`${dir} is not empty; move it away, or pass --store <new folder>`)
+  const read = yield* readFolder(repo, head, "", { fetch: true }).pipe(Effect.mapError((e) => new ImportRefused({ reason: `cannot read ${url}: ${"reason" in e ? e.reason : "git failed"}` })))
+
+  // Validate before writing anything: plain files only, no links, nothing outside the folder.
+  const links = read.folder.filter((e) => e.mode === "link").map((e) => e.path)
+  if (links.length) return yield* refuse(`${url}: a collection holds no symbolic links; found ${links.join(", ")}`)
+  const bad = read.folder.filter((e) => e.path.split("/").some((x) => x === ".." || x === "." || x === "" || x === ".git"))
+  if (bad.length) return yield* refuse(`${url}: unexpected paths: ${bad.map((e) => e.path).join(", ")}`)
+  const metaEntry = read.folder.find((e) => e.path === COLLECTION_FILE)!
+  let meta: Record<string, unknown>
+  try {
+    meta = JSON.parse(new TextDecoder().decode(metaEntry.data)) as Record<string, unknown>
+  } catch {
+    return yield* refuse(`${url}: ${COLLECTION_FILE} is not valid JSON`)
+  }
+  if (meta.format !== COLLECTION_FORMAT || typeof meta.name !== "string") return yield* refuse(`${url}: ${COLLECTION_FILE} is not a collection of format ${COLLECTION_FORMAT} with a name`)
+
+  // Adapters decide where a token goes: never taken from someone else's collection.
+  const adapters = read.folder.filter((e) => e.path.startsWith("adapters/")).map((e) => e.path)
+  const id = `c-${randomBytes(6).toString("hex")}`
+  const { $schema: _s, id: _i, from: _f, publish: _p, exportedFrom: _e, ...rest } = meta
+  const header = withSchema("collection", { ...rest, format: COLLECTION_FORMAT, id, from: { url, commit: head } })
+  const entries: Array<Entry> = [
+    ...read.folder.filter((e) => e.path !== COLLECTION_FILE && !e.path.startsWith("adapters/")),
+    { path: COLLECTION_FILE, mode: "file", data: new TextEncoder().encode(json(header)) }
+  ]
+  for (const e of entries) {
+    const abs = path.join(dir, ...e.path.split("/"))
+    yield* fs.makeDirectory(path.dirname(abs), { recursive: true })
+    yield* fs.writeFile(abs, e.data, { mode: e.mode === "exec" ? 0o755 : 0o644 })
+  }
+
+  // Its own git history: one commit. Without a git identity, the files stay uncommitted.
+  yield* fs.makeDirectory(dir, { recursive: true })
+  const init = yield* git.run(dir, ["init", "-q"])
+  const added = init.exitCode === 0 ? yield* git.run(dir, ["add", "-A"]) : init
+  const commit = added.exitCode === 0 ? yield* git.run(dir, ["commit", "-q", "-m", `From ${url} at ${head}`]) : added
+
+  const sources = (() => {
+    try {
+      const f = entries.find((e) => e.path === "sources.json")
+      return ((f ? JSON.parse(new TextDecoder().decode(f.data)) : {}) as { sources?: Record<string, Source> }).sources ?? {}
+    } catch {
+      return {}
+    }
+  })()
+  return {
+    dir,
+    id,
+    name: meta.name,
+    files: entries.length,
+    adapters,
+    premium: Object.keys(sources).filter((s) => accessOf(sources[s]!) === "premium"),
+    servers: entries.filter((e) => /^servers\/[^/]+\.json$/.test(e.path) || /^plugins\/[^/]+\/mcp\.json$/.test(e.path)).length,
+    committed: commit.exitCode === 0
+  } satisfies CollectionCopy
+})
+
+// ---------- a source ----------
+
+/** The source id for `url`: an existing source with that URL, else the repository's name (owner-name on a clash). */
+export const sourceIdFor = (url: string, sources: Readonly<Record<string, Source>>): { id: string; known: boolean } | string => {
+  const known = Object.entries(sources).find(([, s]) => s.url === url)
+  if (known) return { id: known[0], known: true }
+  const parts = url.replace(/\.git$/, "").replace(/\/+$/, "").split(/[/:]/).filter(Boolean)
+  const clean = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "")
+  const name = clean(parts.at(-1)), owner = clean(parts.at(-2))
+  for (const id of [name, owner && `${owner}-${name}`]) if (id && NAME_RE.test(id) && !sources[id]) return { id, known: false }
+  return `cannot name a source for ${url}: ${name || "(no name)"} is taken; add it with \`tbx source add <id> --url ${url}\``
+}
+
+const LICENSES: ReadonlyArray<readonly [string, (t: string) => boolean]> = [
+  ["MIT", (t) => /Permission is hereby granted, free of charge/.test(t)],
+  ["Apache-2.0", (t) => /Apache License/.test(t) && /Version 2\.0/.test(t)],
+  ["BSD-3-Clause", (t) => /Redistribution and use in source and binary forms/.test(t) && /Neither the name/.test(t)],
+  ["BSD-2-Clause", (t) => /Redistribution and use in source and binary forms/.test(t)],
+  ["ISC", (t) => /Permission to use, copy, modify, and\/or distribute this software/.test(t)],
+  ["MPL-2.0", (t) => /Mozilla Public License,? [Vv]ersion 2\.0/.test(t)],
+  ["GPL-3.0", (t) => /GNU GENERAL PUBLIC LICENSE/.test(t) && /Version 3/.test(t)],
+  ["AGPL-3.0", (t) => /GNU AFFERO GENERAL PUBLIC LICENSE/.test(t)],
+  ["Unlicense", (t) => /This is free and unencumbered software released into the public domain/.test(t)],
+  ["CC-BY-4.0", (t) => /Creative Commons Attribution 4\.0/.test(t)]
+]
+
+/** The license and where it was read: a root license file recognized by its text, else a plugin manifest's `license`. */
+export const detectLicense = Effect.fnUntraced(function*(repo: string, head: string, files: ReadonlyArray<string>) {
+  // One file: its blob, downloaded when the blobless clone lacks it.
+  const text = Effect.fnUntraced(function*(p: string) {
+    const id = yield* objectId(repo, head, p)
+    if (Option.isNone(id)) return ""
+    if (!(yield* objectExists(repo, id.value))) yield* fetchObjects(repo, [id.value]).pipe(Effect.ignore)
+    return Option.getOrElse(yield* fileAt(repo, head, p), () => "")
+  })
+  for (const f of files.filter((f) => /^(LICEN[CS]E|COPYING)(\.(md|txt))?$/i.test(f))) {
+    const t = yield* text(f)
+    const hit = LICENSES.find(([, test]) => test(t))
+    if (hit) return Option.some({ license: hit[0], from: f })
+  }
+  for (const f of files.filter((f) => /(^|\/)(\.claude-plugin\/|\.codex-plugin\/)?plugin\.json$/.test(f) && f.split("/").length <= 3)) {
+    try {
+      const l = (JSON.parse(yield* text(f)) as { license?: unknown }).license
+      if (typeof l === "string" && l) return Option.some({ license: l, from: f })
+    } catch {
+      // not JSON: no license from it
+    }
+  }
+  return Option.none<{ license: string; from: string }>()
+})
+
+/** The plugin to import into when none is given: a whole plugin keeps its name; loose skills go into one named after the source. */
+export const defaultInto = (id: string, paths: ReadonlyArray<string>, files: ReadonlyArray<string>) => {
+  const found = discover(files)
+  const clean = (p: string) => p.replace(/^\/+|\/+$/g, "")
+  if (paths.length === 1) {
+    const plugin = found.plugins.find((p) => p.path === clean(paths[0]!))
+    if (plugin) {
+      const name = (plugin.path.split("/").at(-1) ?? "").toLowerCase()
+      return NAME_RE.test(name) ? name : id
+    }
+  }
+  return id
+}
+
+/** A catalog entry for a source imported before it was reviewed. */
+export const catalogStub = (o: { id: string; url: string; head: string; license: Option.Option<{ license: string; from: string }>; found: string; date: string }) =>
+  [
+    `### ${o.id}`,
+    "",
+    `- **id:** \`${o.id}\``,
+    `- **url:** ${o.url}`,
+    "- **kind:** skills",
+    `- **license:** ${Option.match(o.license, { onNone: () => "unknown", onSome: (l) => `${l.license} (from ${l.from})` })}`,
+    "- **verdict:** pending",
+    `- **reviewed:** not yet; imported ${o.date} at commit \`${o.head.slice(0, 7)}\``,
+    `- **summary:** Imported with \`tbx import\`, not reviewed yet. Found: ${o.found}.`,
+    ""
+  ].join("\n")
+
+/** Appends the stub under a "Pending review" heading at the end of CATALOG.md. */
+export const withStub = (catalog: string, stub: string) =>
+  `${catalog.replace(/\s*$/, "\n")}${/^## Pending review$/m.test(catalog) ? "" : "\n## Pending review\n"}\n${stub}`
+
+export { listFiles }

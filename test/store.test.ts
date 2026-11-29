@@ -21,7 +21,7 @@ test("collection location: --store, then TOOLBOX_COLLECTION; a folder without to
   const notStore = tree({ "x.txt": "x" })
   const r = tbx(["list", "--store", notStore])
   assert.equal(r.status, 1)
-  assert.match(r.stderr + r.stdout, /no toolbox store found/)
+  assert.match(r.stderr + r.stdout, /No collection yet \(looked in .*\)\. A curated one is available: `tbx import tbx`\./)
 })
 
 test("skills --toolbox: summaries from the recipe or the first sentence; user-only skills marked", () => {

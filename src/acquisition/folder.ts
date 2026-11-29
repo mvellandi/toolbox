@@ -55,9 +55,10 @@ export const readFolder = Effect.fnUntraced(function*(repo: string, commit: stri
   if (type !== "tree" && type !== "blob") return yield* fail(`no folder or file ${path} at ${commit.slice(0, 7)}`)
 
   // A file is a one-entry folder whose entry has the empty path (see `under`).
-  const listing = yield* git.exec(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, "--", path])
+  // The empty path is the whole tree.
+  const listing = yield* git.exec(repo, ["ls-tree", "-r", "-z", "--full-tree", commit, ...(path ? ["--", path] : [])])
   if (listing.exitCode !== 0) return yield* fail(listing.stderr.trim())
-  const prefix = type === "blob" ? path : `${path}/`
+  const prefix = type === "blob" ? path : path ? `${path}/` : ""
   const items: Array<{ path: string; mode: Mode; id: string }> = []
   for (const line of text.decode(listing.stdout).split("\0").filter(Boolean)) {
     const tab = line.indexOf("\t")

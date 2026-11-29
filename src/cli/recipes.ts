@@ -1,12 +1,21 @@
 // Commands that change a collection: recipes (import, adapt, move, drop) and toolboxes
 // (create, add-plugin, remove-plugin).
-import { Console, Effect } from "effect"
+import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import { Git } from "../acquisition/git.ts"
+import { Secrets } from "../acquisition/secrets.ts"
+import { checkCollection } from "../curation/check.ts"
 import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
+import { catalogStub, copyCollection, defaultInto, detectLicense, ImportRefused, listFiles, probe, sourceIdFor, withStub } from "../curation/import-url.ts"
+import { sourceListing } from "../curation/listing.ts"
+import { discover } from "../packages/inspect.ts"
+import { initCollection } from "../store/init.ts"
+import { collectionName, collectionNames } from "../store/names.ts"
+import { withSchema } from "../store/schema.ts"
 import { applyWrites } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
 import { Store } from "../store/store.ts"
-import { json, store, withCollection } from "./shared.ts"
+import { json, loadCollection, store, withCollection } from "./shared.ts"
 
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Use only the source cache; download nothing"), Flag.withDefault(false))
 const description = Flag.String("description").pipe(Flag.withDescription("Description of a plugin this creates"), Flag.optional)
@@ -20,35 +29,126 @@ const syncHint = (plugin: string, users: ReadonlyArray<string>) =>
     ? `Run \`tbx sync\` in projects that use: ${users.join(", ")}.`
     : `No toolbox uses ${plugin} yet: \`tbx create <name> --plugins ${plugin}\` or \`tbx add-plugin <toolbox> ${plugin}\`.`
 
+/** Imports paths of a known source into a plugin, and prints what happened. */
+const importInto = Effect.fnUntraced(function*(a: { source: string; paths: ReadonlyArray<string>; into: string; as: Option.Option<string>; description: Option.Option<string>; fetch: boolean; asJson: boolean }) {
+  const r = yield* importParts({ source: a.source, paths: a.paths, into: a.into, as: a.as, description: a.description, fetch: a.fetch })
+  yield* write(r.writes)
+  if (a.asJson) {
+    const { writes, ...rest } = r
+    yield* Console.log(JSON.stringify({ plugin: a.into, source: a.source, ...rest, written: writes.map((w) => w.path) }, null, 2))
+    return
+  }
+  for (const w of r.warnings) yield* Console.error(`warning: ${w}`)
+  yield* Console.log(`${r.created ? "Created" : "Updated"} plugin ${a.into} ${r.version}: imported ${r.locals.join(", ")} from ${a.source} at ${r.head.slice(0, 7)}.`)
+  if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
+  if (r.dangling.length) yield* Console.log(`Links to skills that are not imported (they stay as they are):\n  ${r.dangling.join("\n  ")}`)
+  if (r.leftOut.length) yield* Console.log(`Left out, for one harness only: ${r.leftOut.join(", ")}`)
+  if (r.created && r.follows) yield* Console.log(`${a.into} follows ${a.source} ${r.follows}: \`tbx outdated\` lists what is added there, and \`tbx upgrade\` takes it after review.`)
+  yield* Console.log(syncHint(a.into, r.users))
+})
+
 export const importCommand = Command.make(
   "import",
   {
-    source: Argument.String("source"),
+    target: Argument.String("source-or-url").pipe(Argument.withDescription("A source id, a collection name (such as tbx), or a git URL")),
     paths: Argument.String("upstream-path").pipe(Argument.variadic()),
-    into: Flag.String("into").pipe(Flag.withDescription("The plugin that gets the skills (created when new)")),
+    into: Flag.String("into").pipe(Flag.withDescription("The plugin that gets the skills (created when new; default: the imported plugin's name, or the source's)"), Flag.optional),
     as: Flag.String("as").pipe(Flag.withDescription("Another name for the one imported skill"), Flag.optional),
+    access: Flag.Literals("access", ["public", "premium", "private"]).pipe(Flag.withDescription("For a new source from a URL: who can fetch it (default public)"), Flag.optional),
     description,
     offline,
     json,
     store
   },
-  Effect.fn("import")(function*({ source, paths, into, as, description, offline, json: asJson }) {
-    const r = yield* importParts({ source, paths, into, as, description, fetch: !offline })
-    yield* write(r.writes)
-    if (asJson) {
-      const { writes, ...rest } = r
-      yield* Console.log(JSON.stringify({ plugin: into, source, ...rest, written: writes.map((w) => w.path) }, null, 2))
+  Effect.fn("import")(function*({ target, paths, into, as, access, description, offline, json: asJson, store: storeFlag }) {
+    const fetch = !offline
+    const found = yield* loadCollection(storeFlag).pipe(
+      Effect.map((s) => ({ store: Option.some(s), tried: s.root })),
+      Effect.catchTag("StoreNotFound", (e) => Effect.succeed({ store: Option.none<Store["Service"]>(), tried: e.tried }))
+    )
+    const inStore = <A, E, R>(s: Store["Service"], effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideService(Store, s))
+
+    // A known source id: import from it, as before.
+    const isUrl = /[/:]/.test(target)
+    if (!isUrl && Option.isSome(found.store) && (yield* found.store.value.sources)[target]) {
+      return yield* inStore(found.store.value, importInto({ source: target, paths, into: Option.getOrElse(into, () => target), as, description, fetch, asJson }))
+    }
+    let url = target, fromConfig = false
+    if (!isUrl) {
+      const named = yield* collectionName(target)
+      if (Option.isNone(named)) {
+        return yield* new ImportRefused({ reason: `unknown source or collection: ${target}. Give a source id from sources.json, a collection name (${(yield* collectionNames).join(", ")}), or a git URL.` })
+      }
+      url = named.value.url
+      fromConfig = named.value.fromConfig
+    }
+    const p = yield* probe(url, fetch)
+    yield* Console.error(`${target}: ${p.collection ? "a collection" : "a source"} at ${url}, commit ${p.head.slice(0, 7)}${fromConfig ? " (the name is from your config)" : ""}.`)
+
+    if (p.collection) {
+      if (Option.isSome(found.store)) {
+        return yield* new ImportRefused({ reason: `You already have a collection, at ${found.store.value.root}. Merging collections comes later; to try this one, import it with --store <new folder>.` })
+      }
+      if (paths.length) return yield* new ImportRefused({ reason: `${url} is a collection: it is copied whole, without paths` })
+      if (!found.tried || found.tried === "no location given") return yield* new ImportRefused({ reason: "no place for the collection: pass --store <folder>, or set HOME" })
+      const c = yield* copyCollection(url, p.repo, p.head, found.tried)
+      if (asJson) {
+        yield* Console.log(JSON.stringify(c, null, 2))
+        return
+      }
+      yield* Console.log(`Copied collection ${c.name} to ${c.dir} (id ${c.id}, ${c.files} files)${c.committed ? ", committed as its own git repository" : "; git could not commit it (set a git identity), so it is not committed yet"}.`)
+      yield* Console.log(`It is yours now: nothing follows ${url}. Its catalog notes are the publisher's opinions.`)
+      if (c.adapters.length) yield* Console.log(`Not copied: its vendor adapters (${c.adapters.join(", ")}); tbx uses its own.`)
+      if (c.servers) yield* Console.log("Its MCP servers wait for your approval before they run: an install names them, and `tbx mcp approve` approves one.")
+      const problems = yield* checkCollection().pipe(Effect.provide(Store.layer(Option.some(c.dir))), Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly severity: string }>))
+      const errs = problems.filter((x) => x.severity === "error")
+      yield* Console.log(errs.length ? `tbx check found ${errs.length} problem(s): run \`tbx check\`.` : "tbx check: no problems.")
+      yield* Console.log(["Next:", ...c.premium.map((s) => `  tbx source token ${s}    (premium; without a token its parts are left out)`), "  tbx list", "  tbx use <toolbox>    (in a project)"].join("\n"))
       return
     }
-    for (const w of r.warnings) yield* Console.error(`warning: ${w}`)
-    yield* Console.log(`${r.created ? "Created" : "Updated"} plugin ${into} ${r.version}: imported ${r.locals.join(", ")} from ${source} at ${r.head.slice(0, 7)}.`)
-    if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
-    if (r.dangling.length) yield* Console.log(`Links to skills that are not imported (they stay as they are):\n  ${r.dangling.join("\n  ")}`)
-    if (r.leftOut.length) yield* Console.log(`Left out, for one harness only: ${r.leftOut.join(", ")}`)
-    if (r.created && r.follows) yield* Console.log(`${into} follows ${source} ${r.follows}: \`tbx outdated\` lists what is added there, and \`tbx upgrade\` takes it after review.`)
-    yield* Console.log(syncHint(into, r.users))
-  }, withCollection)
-).pipe(Command.withDescription("Import skill folders, or a whole plugin folder, from a source into a plugin's recipe"))
+
+    // A source: list it, or add it and import the paths.
+    const files = yield* listFiles(p.repo, p.head)
+    const label = Option.isSome(found.store) ? sourceIdFor(url, yield* found.store.value.sources) : sourceIdFor(url, {})
+    if (typeof label === "string") return yield* new ImportRefused({ reason: label })
+    if (!paths.length) {
+      for (const l of sourceListing({ label: label.id, head: p.head, files, importAs: target })) yield* Console.log(l)
+      return
+    }
+    let s: Store["Service"]
+    if (Option.isSome(found.store)) s = found.store.value
+    else {
+      if (!found.tried || found.tried === "no location given") return yield* new ImportRefused({ reason: "no place for a new collection: pass --store <folder>, or set HOME" })
+      yield* initCollection(found.tried, "Toolboxes")
+      yield* Console.log(`Created a collection at ${found.tried}.`)
+      s = yield* loadCollection(Option.some(found.tried))
+    }
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    if (!label.known) {
+      const license = yield* detectLicense(p.repo, p.head, files)
+      const catalogFile = path.join(s.root, "CATALOG.md")
+      if (yield* fs.exists(catalogFile)) {
+        const catalog = yield* fs.readFileString(catalogFile)
+        if (!catalog.includes(`- **id:** \`${label.id}\``)) {
+          const d = discover(files)
+          const stub = catalogStub({ id: label.id, url, head: p.head, license, found: `${d.plugins.filter((x) => x.skills.length).length} plugin(s), ${d.skills.length + d.plugins.reduce((n, x) => n + x.skills.length, 0)} skills`, date: new Date().toISOString().slice(0, 10) })
+          yield* fs.writeFileString(catalogFile, withStub(catalog, stub))
+          yield* Console.log(`CATALOG.md: added ${label.id} as pending review; review it there (export refuses until you do).`)
+        }
+      }
+      const sources = { ...(yield* s.sources) }
+      sources[label.id] = { url, ...(Option.isSome(license) && { license: license.value.license }), ...(Option.isSome(access) && access.value !== "public" && { access: access.value }) }
+      yield* inStore(s, write([{ path: "sources.json", data: `${JSON.stringify(withSchema("sources", { sources }), null, 2)}\n` }]))
+      // The probe is this source's cache now.
+      const cache = path.join(path.dirname(p.repo), `${label.id}.git`)
+      if (!(yield* fs.exists(cache))) yield* fs.rename(p.repo, cache)
+      yield* Console.log(`Added source ${label.id} (${Option.match(license, { onNone: () => "license unknown: nothing recorded", onSome: (l) => `${l.license}, from ${l.from}` })}${Option.isSome(access) ? `, ${access.value}` : ""}).`)
+    }
+    const plugin = Option.getOrElse(into, () => defaultInto(label.id, paths, files))
+    yield* inStore(s, importInto({ source: label.id, paths, into: plugin, as, description, fetch, asJson }))
+  }, (effect) => effect.pipe(Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
+).pipe(Command.withDescription("Import from a source: skills or a plugin of a known source, a git repository by URL (added as a source), or a whole collection by name or URL when you have none"))
 
 export const adaptCommand = Command.make(
   "adapt",

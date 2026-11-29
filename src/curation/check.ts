@@ -62,6 +62,7 @@ export const checkCollection = Effect.fn("checkCollection")(function*() {
   if (catalog) {
     const ids = new Set(catalogEntries(catalog).map((e) => e.id))
     for (const id of Object.keys(sources)) if (!ids.has(id)) problems.push(warning("sources.json", `source ${id} has no CATALOG.md entry`))
+    for (const e of catalogEntries(catalog)) if (e.verdict === "pending") problems.push(warning("CATALOG.md", `${e.id ?? e.title}: pending review (imported, not reviewed yet; export refuses until it is)`))
   }
 
   const pluginNames = yield* store.pluginNames

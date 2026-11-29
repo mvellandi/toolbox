@@ -9,8 +9,9 @@ import { listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
 import { catalogEntries } from "../curation/catalog.ts"
 import { EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
-import { discover } from "../packages/inspect.ts"
 import { applyWrites, json } from "../curation/settle.ts"
+import { sourceListing } from "../curation/listing.ts"
+import { collectionNames } from "../store/names.ts"
 import { accessOf, withSchema } from "../store/schema.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import { store, withCollection } from "./shared.ts"
@@ -52,6 +53,7 @@ const add = Command.make(
     if (!NAME_RE.test(id)) return yield* refuse(`invalid source id: ${id}`)
     const sources = { ...(yield* s.sources) }
     if (sources[id]) return yield* refuse(`source ${id} already exists`)
+    if ((yield* collectionNames).includes(id)) yield* Console.error(`warning: ${id} is also a collection name; \`tbx import ${id}\` imports from this source, not the collection`)
     if (Option.isSome(url) && !/^(https:\/\/|ssh:\/\/|git@)/.test(url.value)) return yield* refuse("the url must use https or ssh")
     // A collection with a catalog reviews a source before adding it.
     const catalog = yield* s.catalog
@@ -146,31 +148,11 @@ const fetchCommand = Command.make(
   Effect.fn("source fetch")(function*({ id }) {
     const s = yield* Store
     const { repo, head } = yield* sourceHead(id, true)
-    const found = discover(yield* listFiles(repo, head))
     const imported = new Map<string, string>()
     for (const r of yield* s.recipes) for (const p of r.recipe.parts) if (p.source === id) imported.set(p.path, `${r.plugin}/${p.to}`)
     const followed = new Map<string, string>()
     for (const r of yield* s.recipes) if (r.recipe.follows?.source === id) followed.set(r.recipe.follows.path, r.plugin)
-    const line = (indent: string, k: string) => `${indent}${k}${imported.has(k) ? `\t(imported: ${imported.get(k)})` : ""}`
-    const plugins = found.plugins.filter((p) => p.skills.length)
-    const inPlugins = plugins.reduce((n, p) => n + p.skills.length, 0)
-    const extra = found.marketplaces.length ? `; ${found.marketplaces.length} marketplace file(s), not followed` : ""
-    if (!plugins.length) {
-      yield* Console.log(`${id} at ${head.slice(0, 7)}: ${found.skills.length} skills${extra}`)
-      for (const k of found.skills) yield* Console.log(line("  ", k))
-    } else {
-      yield* Console.log(`${id} at ${head.slice(0, 7)}: ${plugins.length} plugin(s) with ${inPlugins} skills, ${found.skills.length} skills on their own${extra}`)
-      for (const p of plugins) {
-        const f = followed.get(p.path)
-        yield* Console.log(`  plugin ${p.path || "(repository root)"}\t${p.manifests.join(", ")}\t${p.skills.length} skills${f ? `\t(imported whole: ${f})` : ""}`)
-        for (const k of p.skills) yield* Console.log(line("    ", k))
-      }
-      if (found.skills.length) yield* Console.log("  on their own:")
-      for (const k of found.skills) yield* Console.log(line("    ", k))
-    }
-    const empty = found.plugins.length - plugins.length
-    if (empty) yield* Console.log(`  (${empty} plugin folder(s) without skills, such as test fixtures, not listed)`)
-    if (plugins.length) yield* Console.log(`Import a skill by its path, or a plugin whole by its folder: \`tbx import ${id} <path> --into <plugin>\`.`)
+    for (const l of sourceListing({ label: id, head, files: yield* listFiles(repo, head), imported, followed, importAs: id })) yield* Console.log(l)
   }, withCollection)
 ).pipe(Command.withDescription("Fetch a source and list its plugins and skills"))
 

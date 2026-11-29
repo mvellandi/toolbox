@@ -50,7 +50,7 @@ test("import, adapt, move, drop and toolbox edits on a collection", () => {
   // Refusals: same skill again, a path that is no skill, an unknown source.
   assert.match(run(["import", "up", "skills/helper", "--into", "p2"]).stderr, /p2 already has a skill helper.*already imported into p2/)
   assert.match(run(["import", "up", "skills", "--into", "p3"]).stderr, /skills: not a skill folder \(no SKILL\.md\)/)
-  assert.match(run(["import", "nope", "x", "--into", "p3"]).stderr, /unknown source: nope/)
+  assert.match(run(["import", "nope", "x", "--into", "p3"]).stderr, /unknown source or collection: nope\. Give a source id from sources\.json, a collection name \(tbx\), or a git URL\./)
   assert.ok(!fs.existsSync(path.join(coll, "plugins/p3")))
 
   // adapt: a hand edit of the recipe is applied and recorded once.
