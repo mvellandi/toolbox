@@ -128,7 +128,7 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     if (known !== undefined) return known
     const src = options.sources[id]
     let result: { repo: string; fetched: boolean } | string
-    if (!src) result = `unknown source ${id} (not in sources.json)`
+    if (!src) result = `unknown source ${id} (no catalog entry with a git or api locator)`
     else {
       const repo = path.join(cache, src.api ? `${id}.snapshots` : `${id}.git`)
       let present = yield* fs.exists(repo).pipe(Effect.orElseSucceed(() => false))

@@ -40,7 +40,7 @@ const SCHEMAS = "https://raw.githubusercontent.com/mvellandi/toolbox/main/schema
  * A test convenience, not what an owner does: a catalog entry for `id` that has read and approved
  * every folder and file of `repo` at its HEAD (kept: approvals of earlier commits stay).
  */
-export function approveAll(coll: string, id: string, repo: string, url = `file://${repo}`, extra: Record<string, unknown> = {}) {
+export function approveAll(coll: string, id: string, repo: string, url = `file://${repo}`, extra: Record<string, unknown> = { license: "MIT" }) {
   const commit = git(repo, ["rev-parse", "HEAD"])
   const file = path.join(coll, "catalog", id, "entry.json")
   const old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) as { parts: Record<string, unknown> } : { parts: {} }
@@ -61,8 +61,7 @@ export function collectionBase(coll: string, up: string, plugins: Array<string> 
   const $schema = (kind: string) => `https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/${kind}.schema.json`
   write(coll, {
     "toolbox-collection.json": { $schema: $schema("collection"), format: 1, id: "c-0123456789ab", name: "Test" },
-    "toolboxes/all.json": { $schema: $schema("toolbox"), name: "all", plugins },
-    "sources.json": { $schema: $schema("sources"), sources: { up: { url: `file://${up}`, license: "MIT" } } }
+    "toolboxes/all.json": { $schema: $schema("toolbox"), name: "all", plugins }
   })
   fs.mkdirSync(path.join(coll, "plugins"), { recursive: true })
   approveAll(coll, "up", up)

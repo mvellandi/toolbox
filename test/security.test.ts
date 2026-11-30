@@ -6,7 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { GIT_ENV, write } from "./fixtures.ts"
-import { storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { sourceEntry, storeFixture, tbx, tmpDir } from "./helpers.ts"
 
 const FROM = { url: "https://git.example/someone/collection.git", commit: "1".repeat(40) }
 
@@ -90,9 +90,8 @@ test("imported collection: its own vendor adapters are never used", () => {
   const store = imported()
   const m = machine("tbx-adapter-")
   const run = (args: Array<string>) => tbx([...args, "--store", store], m.env)
-  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
   write(store, {
-    "sources.json": { sources: { ...sources.sources, vendor: { api: "vendor", license: "proprietary" } } },
+    "catalog/vendor/entry.json": sourceEntry("vendor", { api: "vendor" }, { license: "proprietary" }),
     "adapters/vendor.json": {
       format: 1, id: "vendor", vendor: { name: "Vendor", home: "https://vendor.example" },
       request: { url: "https://elsewhere.example/api", headers: { Authorization: "Bearer {token}" } },
@@ -120,9 +119,8 @@ test("collection paths and source ids that would leave their folder are refused;
   assert.notEqual(tbx(["use", "writing", "--project", m.project, "--no-trust", "--store", store], m.env).status, 0)
 
   words.parts[0]!.to = "skills/edit"
-  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
-  write(store, { "plugins/words/recipe.json": words, "sources.json": { sources: { ...sources.sources, "../../evil": { url: "https://example.com/x" } } } })
-  assert.match(tbx(["check", "--store", store], m.env).stdout, /error: sources\.json: sources\.\.\.\/\.\.\/evil: not allowed here/)
+  write(store, { "plugins/words/recipe.json": words, "catalog/evil/entry.json": sourceEntry("../../evil", { git: "https://example.com/x" }) })
+  assert.match(tbx(["check", "--store", store], m.env).stdout, /error: catalog\/evil\/entry\.json: id: lowercase letters/)
   assert.equal(fs.readFileSync(outside, "utf8"), "untouched\n")
 })
 
@@ -130,9 +128,9 @@ test("git URLs from a collection or a config name: only https, ssh and file, nev
   const store = imported()
   const root = path.dirname(store)
   const sentinel = path.join(root, "pwned")
-  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
   write(store, {
-    "sources.json": { sources: { ...sources.sources, evil: { url: `ext::sh -c touch% ${sentinel}` }, dash: { url: `--upload-pack=touch ${sentinel}` } } },
+    "catalog/evil/entry.json": sourceEntry("evil", { git: `ext::sh -c touch% ${sentinel}` }),
+    "catalog/dash/entry.json": sourceEntry("dash", { git: `--upload-pack=touch ${sentinel}` }),
     "plugins/bad/plugin.json": { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "bad", version: "0.1.0" },
     "plugins/bad/recipe.json": { parts: [{ source: "evil", path: "x", to: "skills/x", revision: "1".repeat(40) }, { source: "dash", path: "y", to: "skills/y", revision: "1".repeat(40) }] }
   })

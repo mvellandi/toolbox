@@ -97,7 +97,7 @@ test("the import gate: deny, another input, another collection; refusals write n
 
   // Denied as a whole, a denied part, an allow at another input.
   const noise = run(["import", "noise", "skills/x", "--into", "n"])
-  assert.match(noise.stderr, /unknown source or collection: noise/, "noise is not a source: nothing to import")
+  assert.match(noise.stderr, /noise cannot be imported: denied in the catalog/)
   const entry = read(store, "catalog/wordsmith/entry.json")
   write(store, { "catalog/wordsmith/entry.json": { ...entry, decision: { state: "deny", date: "2026-11-02" } } })
   assert.match(run(["import", "wordsmith", "skills/edit", "--into", "more"]).stderr, /wordsmith cannot be imported: denied in the catalog/)
@@ -144,25 +144,25 @@ test("the import gate across collections: an entry approves only the collection 
   const mine = path.join(root, "mine")
   write(mine, {
     "toolbox-collection.json": { format: 1, id: "c-mine", name: "Mine" },
-    "sources.json": { sources: {} },
     "toolboxes/mine.json": { name: "mine", plugins: [] },
     "servers/notes.json": { name: "notes", description: "Notes server.", server: { type: "streamable-http", url: "https://notes.example/mcp" } }
   })
-  // The other collection's entry for the same source approves nothing here.
+  // A source is the entry that lists it: an import goes to that collection, never to another.
   const other = path.join(root, "other")
   git(root, ["init", "-q", "-b", "main", other])
   git(other, ["config", "uploadpack.allowFilter", "true"])
   write(other, { "skills/one/SKILL.md": "---\nname: one\ndescription: One.\n---\n" })
   commitAll(other, "o1")
-  write(mine, { "sources.json": { sources: { other: { url: `file://${other}` } } } })
   approveAll(shared, "other", other)
   const home = path.join(root, "home")
   const env = { HOME: home, XDG_CONFIG_HOME: path.join(home, "config") }
   write(path.join(home, "config"), { "toolbox/config.json": { collections: [mine, shared] } })
   const run = (args: Array<string>) => tbx(args, env)
   const before = contents(mine)
-  assert.match(run(["import", "other", "skills/one", "--into", "one"]).stderr, /other cannot be imported: not in the catalog/)
+  const imported = run(["import", "other", "skills/one", "--into", "one"])
+  assert.equal(imported.status, 0, imported.stderr)
   assert.deepEqual(contents(mine), before)
+  assert.equal(read(shared, "plugins/one/recipe.json").parts[0].source, "other")
 
   // A project server: refused by mcp add until the catalog that defines it approves this definition.
   const project = path.join(root, "project")

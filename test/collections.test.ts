@@ -6,7 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { GIT_ENV, git, write } from "./fixtures.ts"
-import { approved, inputOf, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approved, inputOf, sourceEntry, storeFixture, tbx, tmpDir } from "./helpers.ts"
 
 const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
@@ -30,7 +30,6 @@ function personal(root: string) {
   const dir = path.join(root, "personal")
   write(dir, {
     "toolbox-collection.json": { format: 1, id: "c-personal", name: "Personal" },
-    "sources.json": { sources: {} },
     "plugins/notes/plugin.json": { $schema: PLUGIN_SCHEMA, name: "notes", version: "0.1.0", description: "Notes." },
     "plugins/notes/skills/jot/SKILL.md": "---\nname: jot\ndescription: Jot things down.\n---\n",
     "toolboxes/mine.json": { name: "mine", plugins: ["notes", "words"] }
@@ -85,8 +84,7 @@ test("two folders read together: list, a toolbox across both, check, and changes
 
 test("a followed collection: cloned at add, read-only, its premium sources and servers reported, refreshed by update", () => {
   const { store: shared } = storeFixture((files) => {
-    const sources = (files["sources.json"] as { sources: Record<string, unknown> }).sources
-    sources.vendor = { api: "aiforui", license: "proprietary", access: "premium" }
+    files["catalog/vendor/entry.json"] = sourceEntry("vendor", { api: "aiforui" }, { license: "proprietary", access: "premium" })
     files["plugins/paid/plugin.json"] = { $schema: PLUGIN_SCHEMA, name: "paid", version: "0.1.0" }
     files["plugins/paid/recipe.json"] = { parts: [{ source: "vendor", path: "alpha", to: "skills/alpha", revision: "snap-1" }] }
     files["toolboxes/paid.json"] = { name: "paid", plugins: ["paid"] }
@@ -141,7 +139,7 @@ test("a collection tbx cannot read says so; import takes a local git folder and 
   assert.match(gone.stderr, /cannot read file:\/\/.*no-such-repo: it is private, or you have no access, or it does not exist\. Ask its owner for access, or use a local folder\./)
 
   const plain = path.join(m.root, "plain")
-  write(plain, { "toolbox-collection.json": { format: 1, id: "c-plain", name: "Plain" }, "sources.json": { sources: {} } })
+  write(plain, { "toolbox-collection.json": { format: 1, id: "c-plain", name: "Plain" } })
   assert.match(run(["import", plain]).stderr, /is not a git repository\. To use a folder as it is, add it to your collections: `tbx collection add /)
 
   git(m.root, ["init", "-q", "-b", "main", plain])
@@ -174,14 +172,13 @@ test("review fixes: import follows the plugin's collection, ambiguous names stop
   assert.match(run(["import", `file://${extra}`, "skills/gamma", "--into", "words"]).stderr, /plugin words is in .*, source extra in .*personal: a recipe takes parts from its own collection's sources/)
   assert.match(run(["catalog", "add", `file://${extra}`, "--category", "writing", "--in", "store"]).stderr, /extra is already in the catalog of .*personal/)
   fs.rmSync(path.join(mine, "catalog/extra"), { recursive: true })
-  write(mine, { "sources.json": { sources: {} } })
   assert.equal(run(["catalog", "add", `file://${extra}`, "--category", "writing", "--in", "store"]).status, 0)
   run(["catalog", "reviewed", "extra", "skills/gamma"])
   run(["catalog", "allow", "extra", "skills/gamma"])
   const imported = run(["import", `file://${extra}`, "skills/gamma", "--into", "words"])
   assert.equal(imported.status, 0, imported.stderr)
-  assert.ok("extra" in (JSON.parse(fs.readFileSync(path.join(shared, "sources.json"), "utf8")) as { sources: object }).sources)
-  assert.deepEqual((JSON.parse(fs.readFileSync(path.join(mine, "sources.json"), "utf8")) as { sources: object }).sources, {})
+  assert.ok(fs.existsSync(path.join(shared, "catalog/extra/entry.json")))
+  assert.equal(fs.existsSync(path.join(mine, "catalog/extra")), false)
   assert.equal(fs.existsSync(path.join(mine, "plugins/words")), false)
 
   // Moving every skill out of words would remove it; mine (in the other collection) uses it.
@@ -243,11 +240,11 @@ test("review fixes: a source id that now names another repository is fetched aga
   git(other, ["add", "-A"])
   execFileSync("git", ["-C", other, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "o1"], { env: GIT_ENV })
   const commit = git(other, ["rev-parse", "HEAD"])
-  const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, { url: string }> }
-  sources.sources.wordsmith!.url = `file://${other}`
+  const moved = JSON.parse(fs.readFileSync(path.join(store, "catalog/wordsmith/entry.json"), "utf8"))
+  moved.locator = { git: `file://${other}` }
   const recipe = JSON.parse(fs.readFileSync(path.join(store, "plugins/words/recipe.json"), "utf8")) as { parts: Array<Record<string, unknown>> }
   for (const p of recipe.parts) (p.revision = commit, delete p.input, delete p.output)
-  write(store, { "sources.json": sources, "plugins/words/recipe.json": recipe })
+  write(store, { "catalog/wordsmith/entry.json": moved, "plugins/words/recipe.json": recipe })
   // The catalog approved the old repository's parts: the new one's are refused until approved.
   const refused = run(["build", "words"])
   assert.match(refused.stdout, /blocked {2}skills\/edit \(wordsmith\): not approved in the catalog: approved at another input/)

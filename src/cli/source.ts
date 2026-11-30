@@ -2,18 +2,16 @@
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import { Console, Effect, Option } from "effect"
-import { Argument, Command, Flag } from "effect/cli"
-import { loadAdapter, vendorLines } from "../acquisition/adapter.ts"
+import { Argument, Command } from "effect/cli"
+import { loadAdapter } from "../acquisition/adapter.ts"
 import { approve } from "../acquisition/approvals.ts"
 import { listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
-import { EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
-import { applyWrites, json } from "../curation/settle.ts"
+import { EditRefused, sourceHead } from "../curation/edit.ts"
 import { sourceListing } from "../curation/listing.ts"
-import { collectionNames } from "../store/names.ts"
-import { accessOf, withSchema } from "../store/schema.ts"
+import { accessOf } from "../store/schema.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { inFlag, store, targetCollection, withCollection } from "./shared.ts"
+import { store, withCollection } from "./shared.ts"
 
 const refuse = (reason: string) => new EditRefused({ reason })
 const secretPlace = process.platform === "darwin" ? "the Keychain" : "the Secret Service"
@@ -26,7 +24,7 @@ const list = Command.make(
     const secrets = yield* Secrets
     const sources = yield* s.sources
     const ids = Object.keys(sources)
-    if (!ids.length) yield* Console.log("No sources yet. Add one with `tbx source add <id> --url <git-url>` (or --api <adapter>).")
+    if (!ids.length) yield* Console.log("No sources yet. List one with `tbx catalog add <git-url> --category <id>` (or --api <adapter> --id <id>).")
     for (const id of ids) {
       const src = sources[id]!
       const token = src.api ? ((yield* secrets.has(id).pipe(Effect.orElseSucceed(() => false))) ? "token stored" : "NO TOKEN") : ""
@@ -34,53 +32,6 @@ const list = Command.make(
     }
   }, withCollection)
 ).pipe(Command.withDescription("The sources, with token state for paid ones"))
-
-const add = Command.make(
-  "add",
-  {
-    id: Argument.String("id"),
-    url: Flag.String("url").pipe(Flag.withDescription("A git repository (https or ssh)"), Flag.optional),
-    api: Flag.String("api").pipe(Flag.withDescription("A vendor adapter, for a paid source"), Flag.optional),
-    license: Flag.String("license").pipe(Flag.withDescription("Terms to record (default: the catalog entry's)"), Flag.optional),
-    branch: Flag.String("branch").pipe(Flag.withDescription("Branch to follow (default: the repository's default)"), Flag.optional),
-    access: Flag.Literals("access", ["public", "premium", "private"]).pipe(Flag.withDescription("Who can fetch it (default: premium with --api, else public); private is never published"), Flag.optional),
-    in: inFlag,
-    store
-  },
-  Effect.fn("source add")(function*({ id, url, api, license, branch, access, in: inName }) {
-    if ((yield* (yield* Store).sources)[id]) return yield* refuse(`source ${id} already exists`)
-    // A new source goes into the collection --in names, else the first one the user edits.
-    const s = yield* targetCollection(inName)
-    if (Option.isSome(url) === Option.isSome(api)) return yield* refuse("usage: tbx source add <id> (--url <git-url> | --api <adapter>) [--license <terms>] [--branch <name>] [--access public|premium|private]")
-    if (!NAME_RE.test(id)) return yield* refuse(`invalid source id: ${id}`)
-    const sources = { ...(yield* s.sources) }
-    if (sources[id]) return yield* refuse(`source ${id} already exists`)
-    if ((yield* collectionNames).includes(id)) yield* Console.error(`warning: ${id} is also a collection name; \`tbx import ${id}\` imports from this source, not the collection`)
-    if (Option.isSome(url) && !/^(https:\/\/|ssh:\/\/|git@)/.test(url.value)) return yield* refuse("the url must use https or ssh")
-    // A source is listed in the catalog first (\`tbx catalog add\` adds both for a git source).
-    const entry = (yield* s.catalog).entries.get(id)?.entry
-    if (!entry) return yield* refuse(`${id} is not in the catalog of ${s.root}: list it first (\`tbx catalog add <git-url>\`, or write catalog/${id}/entry.json)`)
-    if (entry.decision?.state === "deny") return yield* refuse(`${id} is denied in the catalog`)
-    const terms = Option.getOrUndefined(license) ?? entry.license
-    if (Option.isSome(api)) {
-      const { adapter } = yield* loadAdapter(api.value, collectionRoot(s))
-      sources[id] = { api: api.value, license: terms ?? "proprietary", ...(Option.isSome(access) && access.value !== "premium" && { access: access.value }) }
-      yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources })) }])
-      yield* Console.log(`Added paid source ${id} (adapter ${api.value}).`)
-      for (const l of vendorLines(adapter)) yield* Console.log(l)
-      yield* Console.log(`Next: \`tbx source token ${id}\`, then \`tbx import ${id} skills/<name> --into <plugin>\`.`)
-      return
-    }
-    // Fetch first: a source that cannot be fetched is not registered.
-    const src = { url: url.pipe(Option.getOrThrow), ...(terms && { license: terms }), ...(Option.isSome(branch) && { branch: branch.value }), ...(Option.isSome(access) && access.value !== "public" && { access: access.value }) }
-    const withNew = { ...sources, [id]: src }
-    yield* applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources: withNew })) }])
-    const head = yield* sourceHead(id, true).pipe(
-      Effect.tapError(() => applyWrites(s.root, [{ path: "sources.json", data: json(withSchema("sources", { sources })) }]).pipe(Effect.ignore))
-    )
-    yield* Console.log(`Added source ${id} (${terms ?? "no license recorded"}); newest commit ${head.head.slice(0, 7)}.`)
-  }, withCollection)
-).pipe(Command.withDescription("Add a git source (fetched first) or a paid source with a vendor adapter"))
 
 /** One line without echo from a terminal, or the whole of standard input from a pipe. */
 const readSecretLine = (prompt: string) =>
@@ -155,6 +106,6 @@ const fetchCommand = Command.make(
 ).pipe(Command.withDescription("Fetch a source and list its plugins and skills"))
 
 export const source = Command.make("source").pipe(
-  Command.withDescription("Sources: list, add, token, approve, fetch"),
-  Command.withSubcommands([list, add, token, approveCommand, fetchCommand])
+  Command.withDescription("Sources (catalog entries with a git or api locator; `tbx catalog add` lists one): list, token, approve, fetch"),
+  Command.withSubcommands([list, token, approveCommand, fetchCommand])
 )

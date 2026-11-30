@@ -15,9 +15,9 @@ description: Organize the user's tbx collections (sources, recipes, plugins and 
 
 ## The model
 
-- A **collection** is a git repository with `toolbox-collection.json`, `sources.json`, `toolboxes/`, `plugins/`, `servers/` and `catalog/`.
+- A **collection** is a git repository with `toolbox-collection.json`, `toolboxes/`, `plugins/`, `servers/` and `catalog/`.
 - The **catalog** (`catalog/<id>/entry.json`, `review.md`, `upstream.json`) lists sources and judges them per **part** (a skill folder, each part of a plugin, `server` for an MCP server). A part is `listed`, `read` (a review record) or `tried`, and its decision is `pending`, `allow` or `deny`. Nothing is imported, built or installed as a project server without an `allow` at exactly its input, in the catalog of the collection that holds it.
-- A **source** is an upstream repository, or a paid vendor reached through an adapter. Its **access** is `public` (anyone can fetch it), `premium` (needs the user's own token) or `private` (the owner's alone).
+- A **source** is a catalog entry with a git locator (an upstream repository) or an `api` locator (a paid vendor reached through an adapter); recipes name it by its id. Its **access** is `public` (anyone can fetch it), `premium` (needs the user's own token) or `private` (the owner's alone).
 - A **plugin** is built from a **recipe** (`plugins/<name>/recipe.json`): parts taken from sources at a pinned revision, plus declarative adjustments (`descriptions`, `summaries`, `names`). Nothing upstream is edited in place; a skill that needs real changes is forked into the user's own repository and imported from there.
 - A **toolbox** (`toolboxes/<name>.json`) is a named list of plugins with a description. Projects install toolboxes, not plugins.
 - **Several collections** are read together. A name means the first collection's item; `check` reports a name used twice. Every edit goes to the collection that holds the item; a new item goes to the first collection the user edits, or to `--in <collection>`.
@@ -27,7 +27,7 @@ description: Organize the user's tbx collections (sources, recipes, plugins and 
 | Task | Command |
 |---|---|
 | What exists | `tbx list --json`; `tbx skills --toolbox <t> --json` (skills with summaries); `tbx catalog <words> --json` (cataloged sources and their parts, including what was not imported; `--depth`, `--decision`, `--taken` and more filter) |
-| List a new source | `tbx catalog add <git-url> --category <slug> [--path <folder>] [--note <why>]` (fetches, records facts, adds it to `sources.json`; approves nothing). A paid source's entry is written by hand, then `tbx source add <id> --api <adapter>` |
+| List a new source | `tbx catalog add <git-url> --category <slug> [--path <folder>] [--note <why>]` (fetches, records facts; approves nothing). A paid source: `tbx catalog add --api <adapter> --id <id> --category <slug>`, then `tbx source token <id>`, `tbx source fetch <id>` and `tbx catalog refresh <id>` |
 | Review parts | read them, write `catalog/<id>/review.md` in your own words (never quote a premium source), then `tbx catalog reviewed <id> <path>...`; the user decides: `tbx catalog allow <id> <path>...` or `tbx catalog deny` |
 | Add skills from a cataloged source | `tbx import <source> <path>... --into <plugin>` (`--as` renames the one skill); refused unless every part taken is allowed |
 | Split or regroup a plugin | `tbx move <plugin> <skill>... --into <plugin>` (creates the target when new; same collection only) |

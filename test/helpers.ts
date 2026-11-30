@@ -62,7 +62,6 @@ export const storeFiles = (url: string, commit: string, inputs = { edit: "git:0"
   "plugins/shapes/mcp.json": { $schema: MCP_SCHEMA, mcpServers: { geometry: { type: "stdio", command: "node", args: [] } } },
   "plugins/orphan/plugin.json": { $schema: PLUGIN_SCHEMA, name: "orphan", version: "0.0.1" },
   "servers/context.json": { name: "context", description: "A test server.", server: { type: "streamable-http", url: "https://example.com/mcp" } },
-  "sources.json": { sources: { wordsmith: { url, license: "MIT" }, fresh: { url: "https://example.com/fresh" } } },
   ...catalogFiles(url, commit, inputs)
 })
 
@@ -86,6 +85,12 @@ export const approvedEntry = (id: string, url: string, commit: string, parts: Re
   id, title: id, kind: "skills", locator: { git: url }, categories: ["test"], listed: { date: "2026-11-01" },
   parts: Object.fromEntries(Object.entries(parts).map(([p, input]) => [p, approved(input, commit)])),
   ...extra
+})
+
+/** A catalog entry that only lists a source (nothing read or approved): what makes `id` a source. */
+export const sourceEntry = (id: string, locator: Record<string, string>, extra: Record<string, unknown> = {}) => ({
+  $schema: `${SCHEMA}catalog-entry.schema.json`,
+  id, title: id, kind: "skills", locator, categories: ["test"], listed: { date: "2026-11-01" }, parts: {}, ...extra
 })
 
 /** The input (`git:<tree or blob id>`) of a path at a commit of a repository. */

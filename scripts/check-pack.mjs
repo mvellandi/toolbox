@@ -6,7 +6,7 @@ const allowed = [
   /^LICENSE$/, /^README\.md$/, /^package\.json$/,
   /^dist\/tbx\.mjs$/, /^dist\/THIRD_PARTY_LICENSES\.txt$/,
   /^adapters\/[a-z0-9-]+\.json$/, /^adapters\/README\.md$/,
-  /^demo\/(README\.md|toolbox-collection\.json|sources\.json|toolboxes\/demo\.json|catalog\/categories\.json)$/,
+  /^demo\/(README\.md|toolbox-collection\.json|toolboxes\/demo\.json|catalog\/categories\.json)$/,
   /^demo\/plugins\/demo-tools\/(plugin\.json|mcp\.json|mcp\/server\.mjs|skills\/word-count\/SKILL\.md|skills\/word-count\/scripts\/word-count\.mjs)$/
 ]
 const [pack] = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { encoding: "utf8" }))

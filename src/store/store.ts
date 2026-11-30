@@ -5,14 +5,14 @@ import { createHash } from "node:crypto"
 import { Config, Console, Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { buildsDir } from "../acquisition/cache.ts"
 import type { Catalog, CatalogOverlap, CatalogRecord } from "./catalog-schema.ts"
-import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, STRICT } from "./catalog-schema.ts"
+import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, sourcesOf, STRICT } from "./catalog-schema.ts"
 import { FormatUnsupported, PluginNotBuilt, StoreFileInvalid, StoreNotFound, UnknownToolbox } from "./errors.ts"
 import { frontmatter } from "./frontmatter.ts"
 import { collectionName } from "./names.ts"
 import type { PluginRecipe, Recipe } from "./recipe.ts"
 import { buildKey, placements, Recipe as RecipeSchema, recipeAdapt, recipeUpstream, withoutParts } from "./recipe.ts"
 import type { Adapt, ServerDefinition, Source, ToolboxDefinition, Upstream } from "./schema.ts"
-import { PluginManifest, PluginMcp, ServerDefinition as ServerSchema, SourcesFile, ToolboxDefinition as ToolboxSchema } from "./schema.ts"
+import { PluginManifest, PluginMcp, ServerDefinition as ServerSchema, ToolboxDefinition as ToolboxSchema } from "./schema.ts"
 
 export interface StoreSkill {
   readonly name: string
@@ -248,10 +248,6 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
     return Option.isNone(dir) ? Option.none<StorePlugin>() : Option.some(yield* readPlugin(name, dir.value))
   })
 
-  const sourcesFile = path.join(root, "sources.json")
-  const sources = exists(sourcesFile).pipe(
-    Effect.flatMap((ok) => ok ? readJson(SourcesFile, sourcesFile).pipe(Effect.map((s) => s.sources)) : Effect.succeed({}))
-  )
 
   const serversDir = path.join(root, "servers")
   const servers = listDir(serversDir).pipe(
@@ -281,6 +277,8 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
     for (const f of [...yield* listDir(overlapDir)].filter((f) => f.endsWith(".json")).sort(byName)) overlaps.set(f.slice(0, -5), yield* readJson(OverlapSchema, path.join(overlapDir, f), true))
     return { entries, categories, overlaps } satisfies Catalog
   })
+  // Sources are the catalog entries recipes can take parts from (git or vendor locators).
+  const sources = Effect.map(catalog, sourcesOf)
 
   const members: Array<StoreApi> = []
   const self: StoreApi = Store.of({

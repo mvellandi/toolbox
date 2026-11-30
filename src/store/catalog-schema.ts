@@ -3,6 +3,7 @@
 // `catalog/categories.json` and `catalog/overlaps/<job>.json`. Decoded strictly: an unknown field
 // is an error, so a misspelled key cannot hide a judgment.
 import { Schema } from "effect"
+import type { Source } from "./schema.ts"
 import { Access, Id, SAFE_PATH_RE } from "./schema.ts"
 
 const SchemaRef = Schema.optionalKey(Schema.String).annotate({ description: "The JSON Schema of this file, for editors" })
@@ -171,3 +172,20 @@ export interface Catalog {
 }
 
 export const emptyCatalog: Catalog = { entries: new Map(), categories: {}, overlaps: new Map() }
+
+/** An entry as a source recipes can take parts from: one with a git or vendor locator. */
+export const sourceOf = (e: CatalogEntry): Source | undefined => {
+  const l = e.locator
+  const common = { ...(e.license !== undefined && { license: e.license }), ...(e.access !== undefined && { access: e.access }) }
+  return "git" in l ? { url: l.git, ...(l.ref !== undefined && { branch: l.ref }), ...common } : "api" in l ? { api: l.api, ...common } : undefined
+}
+
+/** The sources of a catalog, by id: never an entry denied as a whole (nothing fetches it). */
+export const sourcesOf = (catalog: Catalog): Record<string, Source> => {
+  const out: Record<string, Source> = {}
+  for (const [id, { entry }] of catalog.entries) {
+    const src = entry.decision?.state === "deny" ? undefined : sourceOf(entry)
+    if (src) out[id] = src
+  }
+  return out
+}

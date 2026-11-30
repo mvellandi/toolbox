@@ -10,12 +10,12 @@ import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
 import { error, fromSchemaError, under, warning } from "../packages/problem.ts"
 import { Recipe } from "../store/recipe.ts"
-import { accessOf, ServerDefinition, SourcesFile, ToolboxDefinition } from "../store/schema.ts"
+import { accessOf, ServerDefinition, ToolboxDefinition } from "../store/schema.ts"
 import { COLLECTION_FILE, CollectionFile, collectionRoot, Store } from "../store/store.ts"
 import { unavailableParts } from "./availability.ts"
 import { buildPlugins, cacheBuilds } from "./build.ts"
 import type { Catalog, CatalogOverlap, CatalogRecord } from "../store/catalog-schema.ts"
-import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, SERVER_PART } from "../store/catalog-schema.ts"
+import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, SERVER_PART, sourcesOf } from "../store/catalog-schema.ts"
 import { authorizeImport, inScope, partsOf, refusalLines, serverInput } from "./gate.ts"
 import { descriptionChars } from "./contents.ts"
 
@@ -61,14 +61,13 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
     if (Option.isSome(store.from)) problems.push(warning(`adapters/${f}`, "not used: this collection was imported, and only tbx's own adapters and those of a collection you created are used"))
     else if (bundledAdapterIds.includes(id)) problems.push(warning(`adapters/${f}`, `replaces tbx's own adapter ${id}; tokens for sources using it go where this file says`))
   }
-  const sourcesFile = yield* decodeFile("sources.json", SourcesFile)
-  const sources = Option.match(sourcesFile, { onNone: () => ({}), onSome: (s) => s.sources })
-  for (const [id, src] of Object.entries(sources)) {
-    if (/^proprietary$/i.test(src.license ?? "") && accessOf(src) === "public") problems.push(warning("sources.json", `source ${id}: the license is proprietary but access is public; set "access": "premium" or "private"`))
-  }
+  if (yield* fs.exists(path.join(root, "sources.json"))) problems.push(warning("sources.json", "no longer read: sources are catalog entries with a git or api locator (catalog/<id>/entry.json); delete the file"))
   // The catalog, decoded strictly file by file: what decodes is what the gate reads below.
   const catalog = yield* checkCatalog(decodeFile, problems)
-  for (const id of Object.keys(sources)) if (!catalog.entries.has(id)) problems.push(warning("sources.json", `source ${id} is not in the catalog (catalog/${id}/entry.json)`))
+  const sources = sourcesOf(catalog)
+  for (const [id, src] of Object.entries(sources)) {
+    if (/^proprietary\b/i.test(src.license ?? "") && accessOf(src) === "public") problems.push(warning(`catalog/${id}/entry.json`, `the license is proprietary but access is public; set "access": "premium" or "private"`))
+  }
 
   const pluginNames = yield* store.pluginNames
   const toolboxes: Array<{ name: string; plugins: ReadonlyArray<string> }> = []
@@ -98,7 +97,7 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
     const r = yield* decodeFile(rel, Recipe)
     if (Option.isNone(r)) continue
     for (const id of new Set([...r.value.parts.map((x) => x.source), ...(r.value.follows ? [r.value.follows.source] : [])])) {
-      if (!(id in sources)) problems.push(error(rel, `unknown source ${id} (not in sources.json)`))
+      if (!(id in sources)) problems.push(error(rel, catalog.entries.get(id)?.entry.decision?.state === "deny" ? `source ${id} is denied in the catalog` : `unknown source ${id} (no catalog entry with a git or api locator)`))
     }
     const tos = r.value.parts.map((x) => x.to)
     for (const to of new Set(tos.filter((t, i) => tos.indexOf(t) !== i))) problems.push(error(rel, `two parts go to ${to}`))
@@ -111,11 +110,11 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
 
   // Every recipe builds from the cache, and the built plugin passes the package check.
   const all = (yield* store.recipes).filter((r) => withRecipe.has(r.plugin))
-  const builds = yield* buildPlugins(all, { sources: yield* store.sources, all, fetch: false, collectionRoot: collectionRoot(store), catalog })
+  const builds = yield* buildPlugins(all, { sources, all, fetch: false, collectionRoot: collectionRoot(store), catalog })
   const recorded = new Set(all.flatMap((r) => r.recipe.parts.filter((p) => p.input !== undefined).map((p) => `${r.plugin}\0${p.to}`)))
   yield* cacheBuilds(builds)
   // A part this user has no access to (premium without a token, private not here) is not a problem of the collection.
-  const unavailable = new Set((yield* unavailableParts(all.map((r) => r.plugin))).map((l) => `${l.plugin}\0${l.to}`))
+  const unavailable = new Set((yield* unavailableParts(all.map((r) => r.plugin), sources)).map((l) => `${l.plugin}\0${l.to}`))
   for (const b of builds) {
     const at = `plugins/${b.plugin}`
     for (const p of b.parts) {

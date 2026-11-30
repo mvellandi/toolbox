@@ -12,8 +12,10 @@ npm install -g @mvellandi/toolbox            # the command is tbx
 # A collection: a git repository of recipes (no skill content)
 tbx collection init --dir ~/toolbox-collection
 export TOOLBOX_COLLECTION=~/toolbox-collection
-tbx source add <id> --url <git-url>           # or --api <adapter> for a paid source
+tbx catalog add <git-url> --category <slug>   # list a source (or --api <adapter> --id <id> for a paid one)
 tbx source fetch <source>                     # what a source offers: its plugins and skills
+tbx catalog reviewed <source> <path>...       # after reading the parts; then allow them:
+tbx catalog allow <source> <path>...          # nothing is imported without an allow
 tbx import <source> <path>... --into <plugin> # take skill folders, or a whole plugin folder, into a plugin's recipe
 tbx create <toolbox> --plugins <a,b>          # a toolbox: a named set of plugins
 tbx update && tbx upgrade                     # fetch, then apply upstream changes you reviewed
@@ -44,7 +46,7 @@ Some skill vendors serve their skills to paying members over an API. For these, 
 
 Adapters are an unofficial convenience, not affiliated with or endorsed by the vendors. They only arrange a vendor's skills into your toolboxes, and give no access to anything:
 
-- **Buy your own membership.** Learn about each vendor on its home page (listed in [adapters/README.md](adapters/README.md) and printed by `tbx source add --api`), and get your own license and token there.
+- **Buy your own membership.** Learn about each vendor on its home page (listed in [adapters/README.md](adapters/README.md) and printed by `tbx catalog add --api`), and get your own license and token there.
 - **Your token stays yours.** `tbx source token <id>` keeps it in your system's credential store (the macOS Keychain, or the Secret Service on Linux). `tbx` sends it only to the vendor host you approved, refuses redirects, and never writes it to a file, a log or the output.
 - **Your download is your own, authorized one.** No vendor content is in this repository or in any collection; each user fetches with their own token.
 - **Adapters can break** when a vendor changes its API, and a vendor can ask for its adapter to be removed.

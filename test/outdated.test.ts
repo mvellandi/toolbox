@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { storeFiles, tbx, tmpDir } from "./helpers.ts"
+import { sourceEntry, storeFiles, tbx, tmpDir } from "./helpers.ts"
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", GIT_CONFIG_NOSYSTEM: "1" }
 const git = (dir: string, args: Array<string>) => execFileSync("git", ["-C", dir, ...args], { env: GIT_ENV, encoding: "utf8" }).trim()
@@ -38,12 +38,15 @@ function sourcedStore({ blobless = false } = {}) {
   write(upstream, v1Files)
   const v1 = commit(upstream, "v1")
 
-  // The collection took alpha, beta, gamma and delta-old at v1 (words' source is not in sources.json here).
+  // The collection took alpha, beta, gamma and delta-old at v1 (words' source is not a source here).
   const files = storeFiles("file:///nowhere", "0".repeat(40))
   files["plugins/p1/plugin.json"] = { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "p1", version: "1.0.0" }
   const part = (name: string) => ({ source: "up", path: `skills/${name}`, to: `skills/${name}`, revision: v1, importedAt: "2026-11-01" })
   files["plugins/p1/recipe.json"] = { parts: ["alpha", "beta", "gamma", "delta-old"].map(part), summaries: { beta: "Beta in a line" } }
-  files["sources.json"] = { sources: { up: { url: `file://${upstream}`, license: "MIT" }, never: { url: "https://example.com/never" }, paid: { api: "aiforui", protected: true } } }
+  // The sources here: up, never (not fetched) and paid; wordsmith and fresh are left out.
+  for (const f of ["catalog/wordsmith/entry.json", "catalog/wordsmith/review.md", "catalog/fresh/entry.json", "catalog/overlaps/editing.json"]) delete files[f]
+  files["catalog/never/entry.json"] = sourceEntry("never", { git: "https://example.com/never" })
+  files["catalog/paid/entry.json"] = sourceEntry("paid", { api: "aiforui" })
   files["servers/tool.json"] = { name: "tool", description: "A pinned stdio server.", server: { type: "stdio", command: "npx", args: ["-y", "@example/tool@1.0.0"] } }
   files["catalog/up/entry.json"] = { id: "up", title: "Upstream", kind: "skills", locator: { git: `file://${upstream}` }, categories: ["test"], listed: { date: "2026-11-01" }, parts: { "skills/alpha": { review: { date: "2026-11-01", commit: v1 } } } }
   for (const [rel, content] of Object.entries(files)) write(store, { [rel]: typeof content === "string" ? content : JSON.stringify(content, null, 2) })

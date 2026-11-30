@@ -62,7 +62,6 @@ export const initCollection = Effect.fnUntraced(function*(dir: string, name: str
   yield* writeAll(dir, [
     text(COLLECTION_FILE, header(name)),
     text("AGENTS.md", AGENTS_STUB),
-    text("sources.json", json(withSchema("sources", { sources: {} }))),
     // Every collection has a catalog: nothing is imported that it does not approve.
     text("catalog/categories.json", json(withSchema("catalog-categories", { categories: {} })))
   ])

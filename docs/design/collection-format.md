@@ -10,7 +10,7 @@ A **collection** is a git repository of recipes. It names sources, says which fo
 
 | Place | Holds | Shared? |
 |---|---|---|
-| **Collection** (a git repository, anywhere) | `toolbox-collection.json`, `sources.json`, `toolboxes/`, `servers/`, `plugins/<name>/{plugin.json, recipe.json}` (or an authored plugin as a plain folder), `adapters/`, `CATALOG.md` | Yes: commit and push, public or private |
+| **Collection** (a git repository, anywhere) | `toolbox-collection.json`, `toolboxes/`, `servers/`, `plugins/<name>/{plugin.json, recipe.json}` (or an authored plugin as a plain folder), `adapters/`, `catalog/` | Yes: commit and push, public or private |
 | **Cache** (`$XDG_CACHE_HOME/toolbox`, default `~/.cache/toolbox`) | `sources/<id>.git` (blobless clones), `sources/<id>.snapshots` (vendor snapshots), `builds/<plugin>/<key>/` (built plugins), `npm.json` | No. Rebuilt from the collection, except vendor snapshots (see "Paid sources") |
 | **State** (`$XDG_STATE_HOME/toolbox`, default `~/.local/state/toolbox`) | Recovery journals, token-to-host approvals | No |
 | **Config** (`$XDG_CONFIG_HOME/toolbox/config.json`) | Which collection is active; the model reviewer | No |
@@ -30,20 +30,11 @@ A **collection** is a git repository of recipes. It names sources, says which fo
 - `format`: the layout version. A CLI that does not know the format refuses to write and says which CLI version reads it.
 - `id`: stable and random, made by `tbx collection init`. A project's receipt records it, so `tbx` can tell when a project was installed from another collection.
 
-### `sources.json`
+### Sources (`catalog/<id>/entry.json`)
 
-Unchanged from today, minus `protected`:
-
-```json
-{ "sources": {
-  "example-skills": { "url": "https://github.com/example/skills", "license": "MIT" },
-  "paid-vendor": { "api": "paid-vendor", "license": "proprietary" }
-} }
-```
+There is no `sources.json` any more (2026-11-30, docs/design/catalog-listing.md, step 7). A source is a catalog entry with a git locator (`{"git": "<url>", "ref": "<branch>"}`) or a vendor adapter (`{"api": "<adapter>"}`); recipes name it by the entry's id. Its `access` and `license` are the entry's. An entry denied as a whole is no source: nothing fetches it.
 
 `access` says who can fetch a source: `public` (the default), `premium` (paid, needs a token; the default with `api`) or `private` (personal, never published). An install leaves out the parts this user cannot have and says so (`docs/design/sharing-collections.md`, section A).
-
-`protected` existed for the push guard. With no content in any repository it has no job left. `license` stays as a recorded fact, shown by `catalog` and `outdated`.
 
 ### `toolboxes/<name>.json`
 

@@ -30,12 +30,12 @@ export const pluginAccess = (recipe: Option.Option<Recipe>, sources: Readonly<Re
 }
 
 /** The parts of these plugins' recipes that this user cannot install, offline. */
-export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<string>) {
+export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<string>, known?: Readonly<Record<string, Source>>) {
   const store = yield* Store
   const secrets = yield* Secrets
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const sources = yield* store.sources
+  const sources = known ?? (yield* store.sources)
   const cache = yield* cacheDir
   const tokens = new Map<string, string | undefined>()
   const premiumReason = Effect.fnUntraced(function*(id: string) {

@@ -106,13 +106,16 @@ async function setup() {
 test("paid source: add, token, approval, fetch, refusals; the token goes only to the approved host", async () => {
   const { coll, run, replies, requests, secrets, snapshots } = await setup()
 
-  // A source is in the catalog first; a vendor entry is written by hand.
-  assert.match(run(["source", "add", "mock", "--api", "mock"]).stderr, /mock is not in the catalog of .*: list it first/)
-  write(coll, { "catalog/mock/entry.json": MOCK_ENTRY, "catalog/categories.json": { categories: { paid: { title: "Paid" } } } })
-  const added = run(["source", "add", "mock", "--api", "mock"])
+  // A paid source is a catalog entry with an api locator.
+  assert.match(run(["catalog", "add", "--api", "mock", "--category", "paid"]).stderr, /unknown category paid/)
+  write(coll, { "catalog/categories.json": { categories: { paid: { title: "Paid" } } } })
+  assert.match(run(["catalog", "add", "--api", "mock", "--category", "paid"]).stderr, /--api needs --id/)
+  assert.match(run(["catalog", "add", "--api", "nope", "--id", "mock", "--category", "paid"]).stderr, /unknown adapter nope/)
+  const added = run(["catalog", "add", "--api", "mock", "--id", "mock", "--category", "paid", "--title", "Mock Vendor"])
   assert.equal(added.status, 0, added.stderr)
-  assert.match(added.stdout, /Added paid source mock \(adapter mock\)\.\nVendor: Mock Vendor, https:\/\/vendor\.example\nThis adapter is an unofficial convenience/)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")), { $schema: "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/sources.schema.json", sources: { mock: { api: "mock", license: "proprietary" } } })
+  assert.match(added.stdout, /^Listed paid source mock \(adapter mock\) in .*\. Wrote catalog\/mock\/entry\.json; nothing is approved\.\nVendor: Mock Vendor, https:\/\/vendor\.example\nThis adapter is an unofficial convenience/)
+  const { listed: _, $schema: __, ...entry } = JSON.parse(fs.readFileSync(path.join(coll, "catalog/mock/entry.json"), "utf8"))
+  assert.deepEqual(entry, { id: "mock", title: "Mock Vendor", kind: "collection", locator: { api: "mock" }, access: "premium", license: "proprietary", categories: ["paid"], parts: {} })
   assert.match(run(["source", "list"]).stdout, /mock\tapi mock\tproprietary\tpaid \(NO TOKEN\)/)
 
   // No token: nothing is requested, and the vendor is named.
@@ -181,7 +184,6 @@ test("paid source: add, token, approval, fetch, refusals; the token goes only to
 test("paid source in recipes: import, then a build on a fresh cache is exact, or drifted when the vendor changed", async () => {
   const { coll, run, replies, env, snapshots } = await setup()
   write(coll, { "catalog/mock/entry.json": MOCK_ENTRY, "catalog/categories.json": { categories: { paid: { title: "Paid" } } } })
-  run(["source", "add", "mock", "--api", "mock"])
   run(["source", "token", "mock"], "tok-123\n")
   run(["source", "approve", "mock"])
   assert.match(run(["import", "mock", "skills/alpha", "--into", "paid"]).stderr, /mock:skills\/alpha: listed, not reviewed/)

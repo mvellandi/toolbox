@@ -42,7 +42,7 @@ export const check = Command.make(
         used.set(m.root, defs.flatMap((d) => d.plugins))
         names("toolbox", tbs, m.root)
         names("plugin", ps, m.root)
-        names("source", Object.keys(yield* m.sources), m.root)
+        names("source", Object.keys(yield* m.sources.pipe(Effect.orElseSucceed(() => ({})))), m.root)
         names("server", (yield* m.servers).map((d) => d.name), m.root)
         // A source lives in one of the collections the user edits; a followed one's catalog is the publisher's.
         if (!m.followed) names("catalog entry", [...(yield* m.catalog.pipe(Effect.orElseSucceed(() => emptyCatalog))).entries.keys()], m.root)

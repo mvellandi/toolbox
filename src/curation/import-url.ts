@@ -9,8 +9,11 @@ import { readFolder } from "../acquisition/folder.ts"
 import { clone, fetchBranches, fetchObjects, fileAt, Git, listFiles, objectExists, objectId, resolveCommit, unreadable } from "../acquisition/git.ts"
 import { discover } from "../packages/inspect.ts"
 import type { Source } from "../store/schema.ts"
+import { CatalogEntry, sourceOf } from "../store/catalog-schema.ts"
 import { accessOf, withSchema } from "../store/schema.ts"
 import { COLLECTION_FILE, COLLECTION_FORMAT } from "../store/store.ts"
+
+const decodeEntry = Schema.decodeUnknownOption(Schema.fromJsonString(CatalogEntry))
 
 export class ImportRefused extends Schema.TaggedError<ImportRefused>()("ImportRefused", { reason: Schema.String }) {
   override get [CliError.userMessage]() {
@@ -101,21 +104,20 @@ export const copyCollection = Effect.fnUntraced(function*(url: string, repo: str
   const added = init.exitCode === 0 ? yield* git.run(dir, ["add", "-A"]) : init
   const commit = added.exitCode === 0 ? yield* git.run(dir, ["commit", "-q", "-m", `From ${url} at ${head}`]) : added
 
-  const sources = (() => {
-    try {
-      const f = entries.find((e) => e.path === "sources.json")
-      return ((f ? JSON.parse(new TextDecoder().decode(f.data)) : {}) as { sources?: Record<string, Source> }).sources ?? {}
-    } catch {
-      return {}
-    }
-  })()
+  // Its paid sources, from its catalog (an entry that does not decode counts as none).
+  const premium = entries.flatMap((e) => {
+    if (!/^catalog\/[^/]+\/entry\.json$/.test(e.path)) return []
+    const entry = decodeEntry(new TextDecoder().decode(e.data))
+    const src = Option.isSome(entry) ? sourceOf(entry.value) : undefined
+    return src && accessOf(src) === "premium" ? [Option.getOrThrow(entry).id] : []
+  })
   return {
     dir,
     id,
     name: meta.name,
     files: entries.length,
     adapters,
-    premium: Object.keys(sources).filter((s) => accessOf(sources[s]!) === "premium"),
+    premium,
     servers: entries.filter((e) => /^servers\/[^/]+\.json$/.test(e.path) || /^plugins\/[^/]+\/mcp\.json$/.test(e.path)).length,
     committed: commit.exitCode === 0
   } satisfies CollectionCopy

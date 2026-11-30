@@ -1,10 +1,10 @@
-// Files of a collection: toolboxes/, plugins/, servers/ and sources.json, with their `$schema`
+// Files of a collection: toolboxes/, plugins/ and servers/ (the catalog is in catalog-schema.ts), with their `$schema`
 // URLs. Decoded tolerantly: fields the CLI does not read are ignored (`tbx check` is strict).
 import { Schema } from "effect"
 
 /** Where the JSON Schemas of collection files are published (generated from these schemas: `npm run schemas`). */
 export const SCHEMA_BASE = "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/"
-export type CollectionFileKind = "collection" | "toolbox" | "recipe" | "sources" | "server" | "catalog-entry" | "catalog-upstream" | "catalog-categories" | "catalog-overlap"
+export type CollectionFileKind = "collection" | "toolbox" | "recipe" | "server" | "catalog-entry" | "catalog-upstream" | "catalog-categories" | "catalog-overlap"
 export const schemaUrl = (kind: CollectionFileKind) => `${SCHEMA_BASE}${kind}.schema.json`
 /** The value with its `$schema` first, as every collection file tbx writes has it, so that editors complete and check hand edits. */
 export const withSchema = <T extends object>(kind: CollectionFileKind, value: T) => {
@@ -76,20 +76,21 @@ export interface Adapt {
 export const Access = Schema.Literals(["public", "premium", "private"])
 export type Access = typeof Access.Type
 
-/** `sources.json`: the sources in use. A source has a git `url` or a vendor `api`. */
-export const Source = Schema.Struct({
-  url: Schema.optionalKey(Schema.String),
-  api: Schema.optionalKey(Schema.String),
-  branch: Schema.optionalKey(Schema.String),
-  license: Schema.optionalKey(Schema.String),
-  access: Schema.optionalKey(Access).annotate({ description: "public (the default), premium (paid; the default with an api) or private (personal, never published)" }),
-  protected: Schema.optionalKey(Schema.Boolean)
-})
-export type Source = typeof Source.Type
+/**
+ * A source recipes take parts from: a catalog entry with a git or vendor (`api`) locator, seen
+ * the way builds, the cache and availability need it (`sourcesOf` in catalog-schema.ts).
+ */
+export interface Source {
+  readonly url?: string
+  readonly api?: string
+  readonly branch?: string
+  /** The entry's license, as the owner concluded it. */
+  readonly license?: string
+  readonly access?: Access
+}
 
 /** A source's access: as recorded, else premium for a vendor source and public for the rest. */
 export const accessOf = (src: Source): Access => src.access ?? (src.api ? "premium" : "public")
-export const SourcesFile = Schema.Struct({ $schema: SchemaRef, sources: Schema.Record(Id, Source) })
 
 /** `servers/<id>.json`: a project-level MCP server. */
 export const ServerDefinition = Schema.Struct({

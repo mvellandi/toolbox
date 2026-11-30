@@ -84,9 +84,12 @@ export const importCommand = Command.make(
     }
     let url = target, fromConfig = false
     if (!isUrl) {
+      for (const m of Option.isSome(found.store) ? found.store.value.members : []) {
+        if ((yield* m.catalog).entries.get(target)?.entry.decision?.state === "deny") return yield* new ImportRefused({ reason: `${target} cannot be imported: denied in the catalog of ${m.root}` })
+      }
       const named = yield* collectionName(target)
       if (Option.isNone(named)) {
-        return yield* new ImportRefused({ reason: `unknown source or collection: ${target}. Give a source id from sources.json, a collection name (${(yield* collectionNames).join(", ")}), or a git URL.` })
+        return yield* new ImportRefused({ reason: `unknown source or collection: ${target}. Give a source id (a catalog entry), a collection name (${(yield* collectionNames).join(", ")}), or a git URL.` })
       }
       url = named.value.url
       fromConfig = named.value.fromConfig

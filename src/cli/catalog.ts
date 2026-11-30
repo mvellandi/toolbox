@@ -2,10 +2,11 @@
 // (docs/design/catalog-listing.md): add, refresh, reviewed, allow, deny, tried.
 import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import { loadAdapter, vendorLines } from "../acquisition/adapter.ts"
 import { cacheDir, cachedSource } from "../acquisition/cache.ts"
 import { objectId, originIs, resolveCommit } from "../acquisition/git.ts"
 import type { Write } from "../curation/settle.ts"
-import { applyWrites, json as jsonText } from "../curation/settle.ts"
+import { applyWrites } from "../curation/settle.ts"
 import {
   acceptPublisher, approve, CatalogRefused, commitIn, deny, entryIn, entryWrite, expand, kindOf, observe, partsAt, recordReviews, sameFacts, takenFrom, today, upstreamWrite
 } from "../curation/catalog.ts"
@@ -17,9 +18,10 @@ import { probe, sourceIdFor } from "../curation/import-url.ts"
 import type { CatalogEntry, CatalogRecord } from "../store/catalog-schema.ts"
 import { SERVER_PART } from "../store/catalog-schema.ts"
 import { lastSegment } from "../store/recipe.ts"
-import { ID_RE, withSchema } from "../store/schema.ts"
+import { collectionNames } from "../store/names.ts"
+import { ID_RE } from "../store/schema.ts"
 import type { StoreApi } from "../store/store.ts"
-import { Store } from "../store/store.ts"
+import { collectionRoot, Store } from "../store/store.ts"
 import { inFlag, json, store, targetCollection, withCollection } from "./shared.ts"
 
 const refuse = (reason: string) => new CatalogRefused({ reason })
@@ -216,7 +218,7 @@ const cacheOf = Effect.fnUntraced(function*(m: StoreApi, e: CatalogEntry, at: Op
     return undefined
   }
   const src = (yield* m.sources)[e.id]
-  if (!src) return yield* refuse(`${e.id} is not in sources.json of ${m.root} (\`tbx catalog add\` writes it)`)
+  if (!src) return yield* refuse(`${e.id} has nothing tbx can fetch`)
   const cached = yield* cachedSource(e.id, src)
   if (Option.isNone(cached)) return yield* refuse(`${e.id} is not in the source cache: run \`tbx update\``)
   const commit = Option.isSome(at) ? yield* commitIn(cached.value.repo, at.value) : cached.value.head
@@ -226,7 +228,9 @@ const cacheOf = Effect.fnUntraced(function*(m: StoreApi, e: CatalogEntry, at: Op
 const add = Command.make(
   "add",
   {
-    url: Argument.String("git-url"),
+    url: Argument.String("git-url").pipe(Argument.withDescription("The repository (or --api for a paid source)"), Argument.optional),
+    api: optional("api", "A vendor adapter, for a paid source without a repository (with --id)"),
+    license: optional("license", "The terms, as you conclude them (default: what tbx detects; proprietary with --api)"),
     path: optional("path", "Only this folder of the repository (the entry's scope)"),
     category: Flag.String("category").pipe(Flag.withDescription("A category slug from catalog/categories.json")),
     note: optional("note", "Why it is listed"),
@@ -245,22 +249,49 @@ const add = Command.make(
     const m = yield* targetCollection(a.in)
     const catalog = yield* m.catalog
     if (!(a.category in catalog.categories)) return yield* refuse(`unknown category ${a.category}: add it to catalog/categories.json in ${m.root} first`)
+    if (Option.isSome(a.url) === Option.isSome(a.api)) return yield* refuse("usage: tbx catalog add <git-url> --category <id> [...], or tbx catalog add --api <adapter> --id <id> --category <id> [...]")
+    const unique = Effect.fnUntraced(function*(id: string) {
+      if (!ID_RE.test(id)) return yield* refuse(`invalid id ${id}: lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit`)
+      for (const other of u.members.filter((x) => !x.followed)) {
+        if ((yield* other.catalog).entries.has(id)) return yield* refuse(`${id} is already in the catalog of ${other.root}`)
+      }
+      if ((yield* collectionNames).includes(id)) yield* Console.error(`warning: ${id} is also a collection name; \`tbx import ${id}\` imports from this source, not the collection`)
+    })
+
+    // A paid source: no repository to observe until a token fetches a snapshot.
+    if (Option.isSome(a.api)) {
+      if (Option.isNone(a.id)) return yield* refuse("--api needs --id: the entry and source id")
+      const id = a.id.value
+      yield* unique(id)
+      const { adapter } = yield* loadAdapter(a.api.value, collectionRoot(m))
+      const entry: CatalogEntry = {
+        id,
+        title: Option.getOrElse(a.title, () => id),
+        kind: Option.getOrElse(a.kind, () => "collection" as const),
+        locator: { api: a.api.value },
+        ...(Option.isSome(a.access) && a.access.value !== "premium" ? { access: a.access.value } : { access: "premium" as const }),
+        license: Option.getOrElse(a.license, () => "proprietary"),
+        categories: [a.category],
+        listed: { date: yield* today, ...(Option.isSome(a.note) && { note: a.note.value }) },
+        parts: {}
+      }
+      yield* write(m, [entryWrite(entry)])
+      yield* Console.log(`Listed paid source ${id} (adapter ${a.api.value}) in ${m.root}. Wrote catalog/${id}/entry.json; nothing is approved.`)
+      for (const l of vendorLines(adapter)) yield* Console.log(l)
+      yield* Console.log(`Next: \`tbx source token ${id}\`, \`tbx source fetch ${id}\`, \`tbx catalog refresh ${id}\`; read what you want, then \`tbx catalog reviewed ${id} <path>...\` and \`tbx catalog allow ${id} <path>...\`.`)
+      return
+    }
     const scope = Option.map(a.path, (p) => p.replace(/^\/+|\/+$/g, "")).pipe(Option.filter((p) => p.length > 0))
     if (Option.isSome(scope) && scope.value.split("/").some((x) => x === ".." || x === ".")) return yield* refuse(`invalid --path ${scope.value}`)
 
     // Fetch first (the network step); the probe becomes the source's cache.
-    const p = yield* probe(a.url, true)
+    const p = yield* probe(Option.getOrThrow(a.url), true)
     const url = p.url
     if (p.collection) return yield* refuse(`${url} is a collection: follow it (\`tbx collection add\`) or copy it (\`tbx import\`), not a catalog entry`)
-    const sources = yield* m.sources
-    const label = Option.isSome(a.id) ? { id: a.id.value, known: sources[a.id.value]?.url === url } : sourceIdFor(url, sources)
+    const label = Option.isSome(a.id) ? { id: a.id.value, known: false } : sourceIdFor(url, yield* m.sources)
     if (typeof label === "string") return yield* refuse(`${label}; or pass --id`)
     const id = label.id
-    if (!ID_RE.test(id)) return yield* refuse(`invalid id ${id}: lowercase letters, digits, dots, hyphens or underscores, starting with a letter or digit`)
-    for (const other of u.members.filter((x) => !x.followed)) {
-      if ((yield* other.catalog).entries.has(id)) return yield* refuse(`${id} is already in the catalog of ${other.root}`)
-    }
-    if (sources[id] && sources[id]!.url !== url) return yield* refuse(`source ${id} in sources.json has another URL (${sources[id]!.url ?? sources[id]!.api}); pass --id`)
+    yield* unique(id)
     const within = (a: string | undefined, b: string | undefined) => !a || !b || a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
     for (const [other, r] of catalog.entries) {
       const l = r.entry.locator
@@ -285,22 +316,18 @@ const add = Command.make(
       kind: Option.getOrElse(a.kind, () => kindOf(upstream, Option.getOrUndefined(scope))),
       locator: { git: url, ...(Option.isSome(a.ref) && { ref: a.ref.value }), ...(Option.isSome(scope) && { scope: scope.value }) },
       ...(Option.isSome(a.access) && a.access.value !== "public" && { access: a.access.value }),
+      ...(Option.isSome(a.license) ? { license: a.license.value } : upstream.license?.spdx ? { license: upstream.license.spdx } : {}),
       categories: [a.category],
       listed: { date, ...(Option.isSome(a.note) && { note: a.note.value }) },
       parts: {}
     }
     const writes: Array<Write> = [entryWrite(entry), upstreamWrite(id, upstream)]
-    // Until sources.json is folded into the catalog, the source is recorded there too, so that `tbx import <id>` resolves it.
-    if (!sources[id]) {
-      const src = { url, ...(upstream.license?.spdx && { license: upstream.license.spdx }), ...(Option.isSome(a.ref) && { branch: a.ref.value }), ...(Option.isSome(a.access) && a.access.value !== "public" && { access: a.access.value }) }
-      writes.push({ path: "sources.json", data: jsonText(withSchema("sources", { sources: { ...sources, [id]: src } })) })
-    }
     yield* write(m, writes)
     const n = Object.keys(upstream.parts).length
     yield* Console.log(`Listed ${id} (${entry.kind}) in ${m.root}: ${n} part(s) at ${head.slice(0, 7)}${upstream.license?.spdx ? `, ${upstream.license.spdx}` : ", license not recognized"}.`)
     yield* Console.log(`Wrote ${writes.map((w) => w.path).join(", ")}. Nothing is approved: read what you want, write catalog/${id}/review.md, then \`tbx catalog reviewed ${id} <path>...\` and \`tbx catalog allow ${id} <path>...\`.`)
   }, withCollection)
-).pipe(Command.withDescription("List a git source in the catalog: fetch it, record what tbx observes (upstream.json), and add it to sources.json; approves nothing"))
+).pipe(Command.withDescription("List a source in the catalog: a git repository (fetched; what tbx observes goes to upstream.json) or, with --api, a paid source; approves nothing. The entry is the source recipes take parts from"))
 
 const refresh = Command.make(
   "refresh",

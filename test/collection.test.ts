@@ -53,7 +53,7 @@ test("collection init, and a collection format this tbx does not know", () => {
   const dir = path.join(root, "c")
   const r = tbx(["collection", "init", "--dir", dir, "--name", "Mine"])
   assert.equal(r.status, 0, r.stderr)
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["AGENTS.md", "catalog", "sources.json", "toolbox-collection.json"])
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["AGENTS.md", "catalog", "toolbox-collection.json"])
   assert.match(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), /^# Curating this collection\n/)
   assert.equal(tbx(["list", "--store", dir]).status, 0)
   const checked = tbx(["check", "--store", dir, "--json"])

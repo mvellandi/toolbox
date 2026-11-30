@@ -40,7 +40,7 @@ export const sourceHead = Effect.fnUntraced(function*(id: string, fetch: boolean
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const src = (yield* store.sources)[id]
-  if (!src) return yield* refuse(`unknown source: ${id} (see sources.json)`)
+  if (!src) return yield* refuse(`unknown source: ${id} (no catalog entry with a git or api locator: \`tbx catalog add\`)`)
   const repo = path.join(yield* cacheDir, src.api ? `${id}.snapshots` : `${id}.git`)
   let present = yield* fs.exists(repo)
   // A cache of another repository under this id is not this source's: replaced when fetching.
@@ -56,7 +56,7 @@ export const sourceHead = Effect.fnUntraced(function*(id: string, fetch: boolean
       if (r.unavailable.length) yield* Console.error(`${id}: not available to this token: ${r.unavailable.join("; ")}`)
     } else if (!present) return yield* refuse(`${id}: no snapshot in the cache (offline)`)
   } else if (fetch) {
-    if (!src.url) return yield* refuse(`${id}: no url in sources.json`)
+    if (!src.url) return yield* refuse(`${id}: its catalog entry has no git locator`)
     yield* (present ? fetchBranches(repo) : clone(src.url, repo)).pipe(Effect.mapError((e) => refuse(`cannot fetch ${id}: ${e.reason}`)))
   } else if (!present) return yield* refuse(`${id} is not in the cache (offline)`)
   const head = yield* resolveCommit(repo, src.api ? "HEAD" : src.branch ?? "HEAD")

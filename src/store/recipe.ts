@@ -6,7 +6,7 @@ import type { Adapt, Upstream, UpstreamPart } from "./schema.ts"
 import { Id, SafePath } from "./schema.ts"
 
 export const RecipePart = Schema.Struct({
-  source: Id.annotate({ description: "A source id from sources.json" }),
+  source: Id.annotate({ description: "A source id: a catalog entry with a git or api locator" }),
   /** The upstream folder. */
   path: SafePath.annotate({ description: "The upstream folder or file" }),
   /** Where it goes in the plugin, such as `skills/<name>`. */

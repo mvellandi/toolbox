@@ -40,7 +40,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "A source id from sources.json"
+            "description": "A source id: a catalog entry with a git or api locator"
           },
           "path": {
             "type": "string",
