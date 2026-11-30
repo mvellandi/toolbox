@@ -20,15 +20,15 @@ const server = http.createServer((req, res) => {
     if (req.url.endsWith("/alpha/decisions")) {
       const strong = json.model === "test/strong"
       const [choice, apply] = text.includes("HOLD-ITEM") ? ["hold", 0.05] : text.includes("UNSURE-ITEM") ? (strong ? ["hold", 0.3] : ["apply", 0.55]) : ["apply", 0.97]
-      return send(200, { model: json.model, answers: { verdict: { type: "choice", choice, probabilities: { apply, hold: 1 - apply } } }, usage: { input_tokens: 10, output_tokens: 1 } })
+      return send(200, { model: json.model, answers: { verdict: { type: "choice", choice, probabilities: { apply, hold: 1 - apply } } }, usage: { input_tokens: 10, output_tokens: 1, cost: 0.001 } })
     }
     if (req.url.endsWith("/chat/completions")) {
       const item = JSON.stringify(json.messages ?? [])
       const hold = item.includes("HOLD-ITEM") || (item.includes("UNSURE-ITEM") && json.model === "test/strong")
       // A structured answer with a recommendation when the schema asks for one (the "object" mode).
       const asks = JSON.stringify(json.response_format ?? {}).includes("recommendation")
-      const content = JSON.stringify({ summary: "A small change.", risks: hold ? ["Reads a credential."] : [], reason: "Checked.", description: null, short: null, ...(asks && { recommendation: hold || (item.includes("UNSURE-ITEM") && json.model !== "test/strong") ? "hold" : "apply" }) })
-      return send(200, { id: "gen-1", object: "chat.completion", created: 1, model: json.model, system_fingerprint: null, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } })
+      const content = JSON.stringify({ summary: "A small change.", risks: hold ? ["Reads a credential."] : [], reason: `Checked by ${json.model}.`, description: null, short: null, ...(asks && { recommendation: hold || (item.includes("UNSURE-ITEM") && json.model !== "test/strong") ? "hold" : "apply" }) })
+      return send(200, { id: "gen-1", object: "chat.completion", created: 1, model: json.model, system_fingerprint: null, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20, cost: 0.002 } })
     }
     send(404, { error: { message: "not found" } })
   })

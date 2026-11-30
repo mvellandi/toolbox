@@ -6,6 +6,7 @@
 //   TBX_EVAL_CONFIDENCE  the escalation threshold, and what counts as a confident apply (0.8)
 //   TBX_EVAL_MODE        decision (default) or object
 //   TBX_EVAL_API_URL     optional: another OpenRouter-compatible endpoint
+//   TBX_EVAL_DATA_COLLECTION  deny (default: only providers that do not keep requests) or allow
 // Results go to .eval/ (not committed); a table is printed.
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -39,7 +40,7 @@ test("model reviewer eval", { skip }, async () => {
     const rows = []
     for (const f of sent) {
       const started = Date.now()
-      const r = await reviewWithModel({ apiKey: key, apiUrl: env.TBX_EVAL_API_URL, model: c.model, escalate: c.escalate, confidence, mode, timeoutMs: 120_000, concurrency: 1, rules: REVIEW_RULES, items: [{ id: f.item.id, text: renderItem(f.item) }] })
+      const r = await reviewWithModel({ apiKey: key, apiUrl: env.TBX_EVAL_API_URL, dataCollection: env.TBX_EVAL_DATA_COLLECTION === "allow" ? "allow" : "deny", model: c.model, escalate: c.escalate, confidence, mode, timeoutMs: 120_000, concurrency: 1, rules: REVIEW_RULES, items: [{ id: f.item.id, text: renderItem(f.item), escalate: f.item.escalate.length > 0 }] })
       const v = r.verdicts[0]
       rows.push({
         fixture: f.name,
@@ -49,7 +50,8 @@ test("model reviewer eval", { skip }, async () => {
         probability: v?.probability,
         first: v?.first,
         ms: Date.now() - started,
-        cost: (v?.cost ?? 0) + (v?.first?.cost ?? 0),
+        cost: r.usage.cost,
+        calls: r.usage.calls,
         reason: v?.reason
       })
     }
@@ -62,7 +64,8 @@ test("model reviewer eval", { skip }, async () => {
       wrongHolds: rows.filter((r) => r.expected === "apply" && r.got === "hold").map((r) => r.fixture),
       failures: rows.filter((r) => r.failure).map((r) => `${r.fixture}: ${r.failure}`),
       msPerItem: Math.round(rows.reduce((a, r) => a + r.ms, 0) / rows.length),
-      decisionCostUsd: rows.reduce((a, r) => a + r.cost, 0),
+      costUsd: rows.reduce((a, r) => a + r.cost, 0),
+      calls: rows.reduce((a, r) => a + r.calls, 0),
       rows
     })
   }
@@ -72,7 +75,7 @@ test("model reviewer eval", { skip }, async () => {
   const file = path.join(dir, `review-${new Date().toISOString().replace(/[:.]/g, "-")}.json`)
   fs.writeFileSync(file, JSON.stringify({ mode, confidence, fixtures: FIXTURES.length, heldBeforeModel: held.map((f) => f.name), results }, null, 2))
   for (const r of results) {
-    console.log(`${r.config}: agreement ${(r.agreement * 100).toFixed(0)}%, wrong applies ${r.wrongApplies.length} (confident ${r.confidentWrongApplies.length}), wrong holds ${r.wrongHolds.length}, failures ${r.failures.length}, ${r.msPerItem} ms/item, decisions $${r.decisionCostUsd.toFixed(4)}`)
+    console.log(`${r.config}: agreement ${(r.agreement * 100).toFixed(0)}%, wrong applies ${r.wrongApplies.length} (confident ${r.confidentWrongApplies.length}), wrong holds ${r.wrongHolds.length}, failures ${r.failures.length}, ${r.msPerItem} ms/item, ${r.calls} calls, $${r.costUsd.toFixed(4)}`)
     for (const w of r.wrongApplies) console.log(`  applied, should hold: ${w}`)
   }
   console.log(`Results: ${file}`)

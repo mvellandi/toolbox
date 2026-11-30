@@ -64,12 +64,13 @@ Configure one in `~/.config/toolbox/config.json` (`tbx reviewer show` prints wha
     "model": "<fast model>",
     "escalate": "<stronger model>",
     "confidence": 0.8,
+    "dataCollection": "deny",
     "send": { "premium": [], "private": [] }
   }
 }
 ```
 
-The fast model decides `apply` or `hold` for each part, with a probability; a hold, or an apply under `confidence`, goes to the `escalate` model once. `tbx reviewer token openrouter` stores the API key in the credential store (or set `OPENROUTER_API_KEY`). A part from a premium source goes only to a local command reviewer unless `send.premium` names the provider; a private source's part goes nowhere unless `send.private` does. Instead of a provider, `{"reviewer": {"command": [...]}}` runs a local command that reads a prompt file and answers with JSON. `npm run eval` measures models on synthetic changes (it calls them, so it costs money).
+The fast model decides `apply` or `hold` for each part, with a probability. A hold, an apply under `confidence`, or a part that changes anything but Markdown (code, a license, a new host, `SKILL.md` frontmatter) goes to the `escalate` model once, and the model that decided explains its verdict. A description it proposes goes into the recipe only in its own words (and never for a premium source). With `dataCollection: "deny"` (the default), OpenRouter routes only to providers that do not keep or train on requests; some models are then unavailable. Each run prints its model calls, tokens and cost. `tbx reviewer token openrouter` stores the API key in the credential store (or set `OPENROUTER_API_KEY`). A part from a premium source goes only to a local command reviewer unless `send.premium` names the provider; a private source's part goes nowhere unless `send.private` does. Instead of a provider, `{"reviewer": {"command": [...]}}` runs a local command that reads a prompt file and answers with JSON. `npm run eval` measures models on synthetic changes (it calls them, so it costs money).
 
 ## Requirements
 

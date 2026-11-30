@@ -22,6 +22,11 @@ export interface ReviewItem {
   readonly facts: ReadonlyArray<string>
   /** Changed content the reviewer would not see: such an item is held before any reviewer. */
   readonly omitted: ReadonlyArray<string>
+  /**
+   * Why the escalation model must decide, whatever the first one says: anything but Markdown
+   * changed (code, executables, licenses), a new host, or a SKILL.md frontmatter field.
+   */
+  readonly escalate: ReadonlyArray<string>
 }
 
 /** One item from its diffs: decides what is omitted and computes the facts. */
@@ -42,7 +47,15 @@ export const reviewItem = (options: {
     else if (/^Binary files .* differ$/m.test(text)) omitted.push(`${d.title}: a binary file`)
     else if (text) blocks.push({ title: d.title, text })
   }
-  return { id: options.id, access: options.access, context: options.context, blocks, owner: options.owner ?? [], facts: diffFacts(options.diffs.map((d) => d.text).join("\n")), omitted }
+  const signals = diffSignals(options.diffs.map((d) => d.text).join("\n"))
+  const escalate = [
+    ...(signals.code.length ? ["code changed"] : []),
+    ...(signals.exec.length ? ["an executable file"] : []),
+    ...(signals.license.length ? ["a license file changed"] : []),
+    ...(signals.hosts.length ? ["a new host"] : []),
+    ...(signals.fields.length ? ["SKILL.md frontmatter changed"] : [])
+  ]
+  return { id: options.id, access: options.access, context: options.context, blocks, owner: options.owner ?? [], facts: factLines(signals), omitted, escalate }
 }
 
 const MARKDOWN = /\.(md|mdx|markdown|txt)$/i
@@ -50,12 +63,27 @@ const LICENSE = /(^|\/)(LICEN[CS]E|COPYING|NOTICE)[^/]*$/i
 /** Shortens a name from upstream for a fact line. */
 const name = (s: string) => (s.length > 120 ? `${s.slice(0, 117)}...` : s)
 
+/** What a diff touches, by kind. */
+export interface DiffSignals {
+  readonly added: ReadonlyArray<string>
+  readonly removed: ReadonlyArray<string>
+  readonly changed: ReadonlyArray<string>
+  /** Files added or changed that are neither Markdown nor license files. */
+  readonly code: ReadonlyArray<string>
+  readonly exec: ReadonlyArray<string>
+  readonly license: ReadonlyArray<string>
+  /** Hosts in added lines that no removed line had. */
+  readonly hosts: ReadonlyArray<string>
+  /** Frontmatter fields changed in a `SKILL.md`. */
+  readonly fields: ReadonlyArray<string>
+}
+
 /**
- * Facts about a unified git diff that a model should not have to find: files added, removed and
- * changed (code apart from Markdown), executable files, license files, hosts in added lines that
- * no removed line had, and frontmatter fields changed in a `SKILL.md`.
+ * What a unified git diff touches, so that a model need not find it: files added, removed and
+ * changed, code apart from Markdown, executable files, license files, new hosts, and frontmatter
+ * fields changed in a `SKILL.md`.
  */
-export const diffFacts = (diff: string): ReadonlyArray<string> => {
+export const diffSignals = (diff: string): DiffSignals => {
   const added: Array<string> = [], removed: Array<string> = [], changed: Array<string> = [], exec: Array<string> = []
   const plusHosts = new Set<string>(), minusHosts = new Set<string>(), fields = new Set<string>()
   let file = "", inHeader = false, hunkFromTop = false, fences = 0
@@ -100,19 +128,55 @@ export const diffFacts = (diff: string): ReadonlyArray<string> => {
       }
     }
   }
-  const code = (fs: ReadonlyArray<string>) => fs.filter((f) => !MARKDOWN.test(f) && !LICENSE.test(f))
-  const hosts = [...plusHosts].filter((h) => !minusHosts.has(h))
+  return {
+    added,
+    removed,
+    changed,
+    code: [...added, ...changed].filter((f) => !MARKDOWN.test(f) && !LICENSE.test(f)),
+    exec,
+    license: [...added, ...removed, ...changed].filter((f) => LICENSE.test(f)),
+    hosts: [...plusHosts].filter((h) => !minusHosts.has(h)),
+    fields: [...fields]
+  }
+}
+
+const factLines = (s: DiffSignals): ReadonlyArray<string> => {
   const facts: Array<string> = []
   const list = (label: string, xs: ReadonlyArray<string>) => xs.length && facts.push(`${label}: ${xs.map(name).join(", ")}`)
-  list("files added", added)
-  list("files removed", removed)
-  list("files changed", changed)
-  list("code files added or changed (not Markdown)", code([...added, ...changed]))
-  list("executable files", exec)
-  list("license or notice files", [...added, ...removed, ...changed].filter((f) => LICENSE.test(f)))
-  list("hosts in added lines", hosts)
-  list("SKILL.md frontmatter fields changed", [...fields])
+  list("files added", s.added)
+  list("files removed", s.removed)
+  list("files changed", s.changed)
+  list("code files added or changed (not Markdown)", s.code)
+  list("executable files", s.exec)
+  list("license or notice files", s.license)
+  list("hosts in added lines", s.hosts)
+  list("SKILL.md frontmatter fields changed", s.fields)
   return facts
+}
+
+/** The facts of a diff, as the reviewer reads them. */
+export const diffFacts = (diff: string): ReadonlyArray<string> => factLines(diffSignals(diff))
+
+/** A proposed text shares this many words in a row with upstream: it copies, so it is refused. */
+export const COPIED_WORDS = 8
+const LIMITS = { description: 400, short: 120 } as const
+
+/**
+ * Why a reviewer's proposed description or short cannot go into the recipe, if it cannot: more
+ * than one line, too long, packet markers, or words copied from upstream (a premium vendor's
+ * text must never reach a collection, and upstream text is not the owner's words).
+ */
+export const proposalProblem = (text: string, kind: "description" | "short", item: ReviewItem): string | undefined => {
+  if (/[\r\n]/.test(text)) return "more than one line"
+  if (text.length > LIMITS[kind]) return `over ${LIMITS[kind]} characters`
+  if (/<<<|>>>|UNTRUSTED/.test(text)) return "it contains the packet's markers"
+  const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []
+  const upstream = ` ${words(item.blocks.map((b) => b.text).join("\n")).join(" ")} `
+  const mine = words(text)
+  for (let i = 0; i + COPIED_WORDS <= mine.length; i++) {
+    if (upstream.includes(` ${mine.slice(i, i + COPIED_WORDS).join(" ")} `)) return `${COPIED_WORDS} or more words in a row copied from upstream`
+  }
+  return undefined
 }
 
 const fence = (text: string) => ["<<<UNTRUSTED", text, "UNTRUSTED>>>"]

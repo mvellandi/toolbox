@@ -13,7 +13,7 @@ import { Config, Context, Duration, Effect, FileSystem, Layer, Option, Path, Sch
 import { CliError } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Secrets } from "../acquisition/secrets.ts"
-import type { ModelDecision, ModelReviewRequest, ModelReviewResult } from "../review/model.ts"
+import type { ModelDecision, ModelReviewRequest, ModelReviewResult, ModelUsage } from "../review/model.ts"
 import { configFile } from "../store/names.ts"
 import { mayReceive, renderItem, renderPacket } from "./review-packet.ts"
 import type { Destination, ReviewItem, SendRules } from "./review-packet.ts"
@@ -59,6 +59,8 @@ export interface ReviewOutcome {
   readonly held: ReadonlyMap<string, string>
   /** A failure of the whole run, printed once. */
   readonly problem?: string | undefined
+  /** Calls, tokens and cost of a model reviewer's run. */
+  readonly usage?: ModelUsage | undefined
 }
 
 const ReviewerConfig = Schema.Struct({
@@ -74,6 +76,7 @@ const ModelConfig = Schema.Struct({
   confidence: Schema.optionalKey(Schema.Number),
   mode: Schema.optionalKey(Schema.Literals(["decision", "object"])),
   apiUrl: Schema.optionalKey(Schema.String),
+  dataCollection: Schema.optionalKey(Schema.Literals(["deny", "allow"])),
   timeoutSeconds: Schema.optionalKey(Schema.Number),
   send: Schema.optionalKey(Schema.Struct({ premium: Schema.optionalKey(Schema.Array(Schema.String)), private: Schema.optionalKey(Schema.Array(Schema.String)) }))
 })
@@ -186,13 +189,14 @@ export class Reviewer extends Context.Service<Reviewer, {
           const request: ModelReviewRequest = {
             apiKey: stored.value,
             apiUrl: setup.config.apiUrl,
+            dataCollection: setup.config.dataCollection ?? "deny",
             model: setup.config.model,
             escalate: setup.config.escalate,
             confidence: setup.config.confidence ?? 0.8,
             mode: setup.config.mode ?? "decision",
             timeoutMs: (setup.config.timeoutSeconds ?? 120) * 1000,
             rules: REVIEW_RULES,
-            items: items.map((i) => ({ id: i.id, text: renderItem(i) }))
+            items: items.map((i) => ({ id: i.id, text: renderItem(i), escalate: i.escalate.length > 0 }))
           }
           // The provider's bundle sits next to this one; only this path loads it.
           const result = yield* Effect.tryPromise(async () => {
@@ -202,7 +206,8 @@ export class Reviewer extends Context.Service<Reviewer, {
           if (Option.isNone(result)) return { problem: "the model reviewer could not run (dist/tbx-review.mjs missing or failing)" }
           return {
             verdicts: result.value.verdicts.map((v): ItemVerdict => ({ ...v })),
-            failures: result.value.failures
+            failures: result.value.failures,
+            usage: result.value.usage
           }
         })
 
@@ -216,11 +221,11 @@ export class Reviewer extends Context.Service<Reviewer, {
             else held.set(i.id, `a ${i.access} source: not sent to ${setup.destination} (the owner can allow it under "review.send.${i.access}")`)
           }
           if (!sent.length) return { label: setup.label, verdicts: new Map(), held } satisfies ReviewOutcome
-          const r: { problem?: string; verdicts?: ReadonlyArray<ItemVerdict>; failures?: ReadonlyArray<{ id: string; kind: string }> } = setup.kind === "model" ? yield* runModel(setup, sent) : yield* runCommand(setup, sent)
+          const r: { problem?: string; verdicts?: ReadonlyArray<ItemVerdict>; failures?: ReadonlyArray<{ id: string; kind: string }>; usage?: ModelUsage } = setup.kind === "model" ? yield* runModel(setup, sent) : yield* runCommand(setup, sent)
           const verdicts = new Map((r.verdicts ?? []).filter((v) => sent.some((i) => i.id === v.id)).map((v) => [v.id, v]))
           for (const f of r.failures ?? []) held.set(f.id, f.kind)
           for (const i of sent) if (!verdicts.has(i.id) && !held.has(i.id)) held.set(i.id, r.problem ? "the reviewer failed" : "no verdict")
-          return { label: setup.label, verdicts, held, problem: r.problem } satisfies ReviewOutcome
+          return { label: setup.label, verdicts, held, problem: r.problem, usage: r.usage } satisfies ReviewOutcome
         })
       return Reviewer.of({ review })
     })

@@ -15,7 +15,7 @@ import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/out
 import { installers, outdatedRows, prefetchFollowed, serverPins } from "../curation/outdated.ts"
 import { entryWrite, withEntries } from "../curation/catalog.ts"
 import { allowOf, authorizeImport, movedApproval, refusalLines, serverInput } from "../curation/gate.ts"
-import { reviewItem } from "../curation/review-packet.ts"
+import { proposalProblem, reviewItem } from "../curation/review-packet.ts"
 import type { ReviewItem } from "../curation/review-packet.ts"
 import { Reviewer } from "../curation/reviewer.ts"
 import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
@@ -260,15 +260,33 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
             continue
           }
           i.recommended = v.recommendation === "apply"
-          if (i.recommended && i.kind === "skill" && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
+          // A proposed text goes into the recipe only when it is the reviewer's own words; a premium
+          // source's description is the owner's to write (the vendor's text must not reach a collection).
+          const refused: Array<string> = []
+          if (i.recommended && i.kind === "skill" && i.adaptStale) {
+            const take = (text: string | null | undefined, kind: "description" | "short") => {
+              if (!text) return null
+              const why = p.access === "premium" ? "a premium source: write it yourself" : proposalProblem(text, kind, p)
+              if (why) refused.push(`  proposed ${kind} not taken: ${why}`)
+              return why ? null : text
+            }
+            i.proposal = { description: take(v.description, "description"), short: take(v.short, "short") }
+          }
           yield* Console.log(`\n${p.id}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}${v.summary ? `\n  ${v.summary}` : ""}`)
           if (v.model) {
             const pr = (d: { readonly recommendation: string; readonly probability?: number | undefined }) => `${d.recommendation}${d.probability === undefined ? "" : `, p(apply) ${d.probability.toFixed(2)}`}`
-            yield* Console.log(`  decided by ${v.model} (${pr(v)})${v.first ? `; first ${v.first.model} (${pr(v.first)})` : ""}`)
+            const why = v.first && p.escalate.length ? `; escalated: ${p.escalate.join(", ")}` : ""
+            yield* Console.log(`  decided by ${v.model} (${pr(v)})${v.first ? `; first ${v.first.model} (${pr(v.first)})` : ""}${why}`)
           }
           for (const risk of v.risks ?? []) yield* Console.log(`  risk: ${risk}`)
           if (i.proposal?.description) yield* Console.log(`  new description: ${i.proposal.description}`)
           if (i.proposal?.short) yield* Console.log(`  new short: ${i.proposal.short}`)
+          for (const r of refused) yield* Console.log(r)
+        }
+        const u = outcome.usage
+        if (u) {
+          const cost = u.costReported ? `, $${u.cost.toFixed(4)}${u.costReported < u.calls ? ` (reported for ${u.costReported} of ${u.calls} calls)` : ""}` : ", cost not reported"
+          yield* Console.log(`\nModel calls: ${u.calls}, ${u.inputTokens} tokens in, ${u.outputTokens} out${cost}.`)
         }
       }
     }

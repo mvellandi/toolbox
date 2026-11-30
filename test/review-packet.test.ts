@@ -2,7 +2,7 @@
 // what is omitted (and so held before any reviewer), and where each access level may be sent.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { diffFacts, MAX_REVIEW_DIFF, mayReceive, renderItem, reviewItem } from "../src/curation/review-packet.ts"
+import { diffFacts, MAX_REVIEW_DIFF, mayReceive, proposalProblem, renderItem, reviewItem } from "../src/curation/review-packet.ts"
 
 const DIFF = `diff --git a/skills/x/SKILL.md b/skills/x/SKILL.md
 index 1111111..2222222 100644
@@ -79,4 +79,22 @@ test("mayReceive: public anywhere; premium to a local command or where allowed; 
   assert.equal(mayReceive("private", "command", undefined), false)
   assert.equal(mayReceive("private", "openrouter", { premium: ["openrouter"] }), false)
   assert.equal(mayReceive("private", "openrouter", { private: ["openrouter"] }), true)
+})
+
+test("reviewItem: what forces escalation (anything but Markdown, a new host, frontmatter)", () => {
+  const item = (text: string) => reviewItem({ id: "p/x", access: "public", context: [], diffs: [{ title: "d", text }] }).escalate
+  assert.deepEqual(item(DIFF), ["code changed", "an executable file", "a license file changed", "a new host", "SKILL.md frontmatter changed"])
+  assert.deepEqual(item("diff --git a/skills/x/notes.md b/skills/x/notes.md\n--- a/skills/x/notes.md\n+++ b/skills/x/notes.md\n@@ -3 +3 @@\n-Old line.\n+New line.\n"), [])
+})
+
+test("proposalProblem: one line, short enough, no packet markers, not copied from upstream", () => {
+  const item = reviewItem({ id: "p/x", access: "public", context: [], diffs: [{ title: "d", text: DIFF }] })
+  assert.equal(proposalProblem("Aligns Markdown tables and can upload the result.", "description", item), undefined)
+  assert.equal(proposalProblem("Line one.\nLine two.", "description", item), "more than one line")
+  assert.equal(proposalProblem("x".repeat(401), "description", item), "over 400 characters")
+  assert.equal(proposalProblem("x".repeat(121), "short", item), "over 120 characters")
+  assert.equal(proposalProblem("Tables <<<UNTRUSTED", "description", item), "it contains the packet's markers")
+  const longer = reviewItem({ id: "p/y", access: "public", context: [], diffs: [{ title: "d", text: "+Formats every table in the repository and keeps the header row first.\n" }] })
+  assert.equal(proposalProblem("Formats every table in the repository, then stops.", "description", longer), undefined, "six words in a row are not a copy")
+  assert.equal(proposalProblem("It formats every table in the repository and keeps the header row.", "description", longer), "8 or more words in a row copied from upstream")
 })

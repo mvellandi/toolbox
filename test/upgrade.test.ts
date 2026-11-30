@@ -215,9 +215,10 @@ console.log(JSON.stringify({ items: [{ id: "p1/skills/tdd", recommendation: "app
   assert.match(sent, /Recommended by the reviewer, not read by you[^\n]*\n {2}up:skills\/tdd/)
 })
 
-test("upgrade --review with a model provider: a decision per item, escalation when unsure, no tools, and only apply is applied", async () => {
+test("upgrade --review with a model provider: a decision per item, escalation when unsure or for code, no tools, no data collection, and only apply is applied", async () => {
   const { root, up, env, ok } = setup()
-  write(up, { "skills/tdd/new.sh": "echo HOLD-ITEM\n" })
+  // helper: Markdown only, which the fast model holds; tdd: a script, which the fast model would apply alone.
+  write(up, { "skills/helper/README.md": "plain, revised HOLD-ITEM\n" })
   git(up, ["add", "-A"])
   git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "v3"])
   const log = path.join(root, "requests.jsonl")
@@ -230,17 +231,22 @@ test("upgrade --review with a model provider: a decision per item, escalation wh
 
     const out = ok(["upgrade", "--review", "--yes", "p1", "p2"], { OPENROUTER_API_KEY: "test-key" })
     assert.match(out, /Reviewer \(openrouter, test\/fast, escalating to test\/strong under 0\.8\) read 2 item\(s\)\./)
-    assert.match(out, /p1\/skills\/tdd: HOLD: Checked\.\n {2}A small change\.\n {2}decided by test\/strong \(hold, p\(apply\) 0\.05\); first test\/fast \(hold, p\(apply\) 0\.05\)\n {2}risk: Reads a credential\./)
-    assert.match(out, /p2\/skills\/helper: APPLY: Checked\.\n {2}A small change\.\n {2}decided by test\/fast \(apply, p\(apply\) 0\.97\)/)
-    assert.match(out, /p2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
-    assert.doesNotMatch(out, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+    // The explanation comes from the model that decided.
+    assert.match(out, /p2\/skills\/helper: HOLD: Checked by test\/strong\.\n {2}A small change\.\n {2}decided by test\/strong \(hold, p\(apply\) 0\.05\); first test\/fast \(hold, p\(apply\) 0\.05\)\n {2}risk: Reads a credential\./)
+    // Code changed: the escalation model decides even though the fast one was confident.
+    assert.match(out, /p1\/skills\/tdd: APPLY: Checked by test\/strong\.\n {2}A small change\.\n {2}decided by test\/strong \(apply, p\(apply\) 0\.97\); first test\/fast \(apply, p\(apply\) 0\.97\); escalated: code changed/)
+    assert.match(out, /Model calls: 6, 60 tokens in, 24 out, \$0\.0080\./)
+    assert.match(out, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+    assert.doesNotMatch(out, /p2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
     assert.doesNotMatch(out, /test-key/)
 
     const requests = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { url: string; auth: string; body: Record<string, unknown> })
     assert.ok(requests.every((r) => r.auth === "Bearer test-key"))
     assert.ok(requests.every((r) => !("tools" in r.body)), "the model gets no tools")
+    assert.ok(requests.every((r) => (r.body.provider as { data_collection?: string } | undefined)?.data_collection === "deny"), "only providers that keep no data")
     const decisions = requests.filter((r) => r.url === "/api/alpha/decisions")
-    assert.deepEqual(decisions.map((r) => r.body.model).sort(), ["test/fast", "test/fast", "test/strong"], "the held item went to the escalation model once")
+    assert.deepEqual(decisions.map((r) => r.body.model).sort(), ["test/fast", "test/fast", "test/strong", "test/strong"], "each item went to the escalation model once")
+    assert.deepEqual(requests.filter((r) => r.url.endsWith("/chat/completions")).map((r) => r.body.model), ["test/strong", "test/strong"], "explained by the deciding model, once per item")
     assert.ok(decisions.every((r) => JSON.stringify(r.body.state).includes("<<<UNTRUSTED")), "upstream text is fenced")
     assert.ok(!decisions.some((d) => JSON.stringify(d.body.state).includes("## Item p1/skills/tdd") && JSON.stringify(d.body.state).includes("## Item p2/skills/helper")), "one item per call")
   } finally {
