@@ -238,7 +238,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
           access,
           context: [`Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ") || "text only"}.`],
           diffs,
-          owner: i.adaptStale ? ["### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, ""] : [],
+          // The owner's replacement, when upstream's description changed or could not be read offline.
+          owner: i.adaptStale || i.adaptUnreadable ? ["### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, ""] : [],
           noDiff: noBase ? "the imported version is no longer in the cache" : undefined
         }))
       }
@@ -267,7 +268,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
           // A proposed text goes into the recipe only when it is the reviewer's own words; a premium
           // source's description is the owner's to write (the vendor's text must not reach a collection).
           const refused: Array<string> = []
-          if (i.recommended && i.kind === "skill" && i.adaptStale) {
+          if (i.recommended && i.kind === "skill" && (i.adaptStale || i.adaptUnreadable)) {
             const take = (text: string | null | undefined, kind: "description" | "short") => {
               if (!text) return null
               const why = p.access === "premium" ? "a premium source: write it yourself" : proposalProblem(text, kind, p)
