@@ -102,7 +102,8 @@ export class Reviewer extends Context.Service<Reviewer, {
           const r = yield* run
           if (Option.isNone(r)) return { label, problem: "the reviewer did not run or did not answer within 20 minutes" }
           const verdicts = reviewAnswer(r.value.out)
-          if (!verdicts) return { label, problem: `the reviewer gave no readable answer (exit ${r.value.code}):\n${(r.value.out + r.value.err).trim().slice(0, 2000)}` }
+          // Never its output: a reviewer that echoes the packet would print upstream text into logs.
+          if (!verdicts) return { label, problem: `the reviewer gave no readable answer (exit ${r.value.code}, ${r.value.out.length} characters on standard output, ${r.value.err.length} on standard error)` }
           return { label, verdicts: new Map(verdicts.map((v) => [v.id, v])) }
         }).pipe(Effect.scoped, Effect.catchTag("PlatformError", (e) => Effect.succeed({ label: "reviewer", problem: e.message })))
       return Reviewer.of({ review })

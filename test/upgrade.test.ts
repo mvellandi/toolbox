@@ -112,3 +112,48 @@ console.log("Sure:\\n" + JSON.stringify({ items: [{ id: "p1/skills/tdd", summary
   assert.deepEqual(seen.cwd, ["review.md"], "the reviewer runs in a folder with only the packet")
   assert.match(seen.packet, /## Item p1\/skills\/tdd\n[\s\S]*### Changed file new\.sh \(diff\)\n<<<UNTRUSTED\n[\s\S]*\+echo new\n[\s\S]*UNTRUSTED>>>/)
 })
+
+test("upgrade --review: nothing left out of the packet is recommended; the reviewer's output is never printed", () => {
+  const { root, up, env, ok } = setup()
+  // A reviewer that recommends everything it sees, and records that it ran.
+  const script = path.join(root, "reviewer.mjs"), ran = path.join(root, "ran")
+  fs.writeFileSync(script, `import fs from "node:fs"
+fs.writeFileSync(${JSON.stringify(ran)}, "")
+console.log(JSON.stringify({ items: [{ id: "p1/skills/tdd", recommendation: "apply", reason: "Fine." }] }))
+`)
+  write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { reviewer: { command: [process.execPath, script] } } })
+  const commit = (files: Record<string, unknown>) => {
+    write(up, files)
+    git(up, ["add", "-A"])
+    git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "next"])
+  }
+  const applied = /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/
+
+  // A diff over the limit is held, not cut and sent.
+  commit({ "skills/tdd/big.sh": `${"echo filler\n".repeat(6000)}` })
+  const big = ok(["upgrade", "--review", "--yes", "p1"])
+  assert.match(big, /p1\/skills\/tdd: held without review; the reviewer would not see all of it \(Changed file big\.sh \(diff\): over 60000 characters\)/)
+  assert.doesNotMatch(big, applied)
+  assert.equal(fs.existsSync(ran), false, "the reviewer is not asked about an item it cannot see whole")
+
+  // So is a binary file.
+  fs.rmSync(path.join(up, "skills/tdd/big.sh"))
+  commit({ "skills/tdd/logo.bin": "\u0000\u0001binary\u0000" })
+  const binary = ok(["upgrade", "--review", "--yes", "p1"])
+  assert.match(binary, /held without review; .*Changed file logo\.bin \(diff\): a binary file/)
+  assert.doesNotMatch(binary, applied)
+  assert.equal(fs.existsSync(ran), false)
+
+  // A reviewer that echoes its packet: the answer is unreadable, and none of it is printed.
+  fs.rmSync(path.join(up, "skills/tdd/logo.bin"))
+  commit({ "skills/tdd/new.sh": "echo SECRET-UPSTREAM-TEXT\n" })
+  fs.writeFileSync(script, `import fs from "node:fs"
+const file = process.argv.find((a) => a.startsWith("@")).slice(1)
+process.stdout.write(fs.readFileSync(file, "utf8"))
+process.stderr.write(fs.readFileSync(file, "utf8"))
+`)
+  const echoed = ok(["upgrade", "--review", "--yes", "p1"])
+  assert.match(echoed, /the reviewer gave no readable answer \(exit 0, \d+ characters on standard output, \d+ on standard error\)\nNothing from the review is applied\./)
+  assert.doesNotMatch(echoed, /SECRET-UPSTREAM-TEXT|UNTRUSTED/)
+  assert.doesNotMatch(echoed, applied)
+})

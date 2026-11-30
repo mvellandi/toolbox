@@ -92,6 +92,8 @@ type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: st
 const keyOf = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : i.kind === "added" ? `${i.plugin}/${i.to}` : i.kind === "manifest" ? `${i.plugin}/plugin.json` : `${i.plugin}/${i.part}`)
 /** git's empty tree: a diff from it shows every file of a new folder. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+/** The longest diff the reviewer is shown; an item with a longer one is held, never cut. */
+const MAX_REVIEW_DIFF = 60_000
 
 const ask = (question: string) =>
   Effect.promise(async () => {
@@ -210,35 +212,48 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         i.kind !== "server" && (i.kind === "skill" ? i.needsReview && i.class !== "kept" : true) && heads.has(i.source))
       if (toReview.length) {
         const out = ["# Upstream changes to review", ""]
-        const clip = (t: string) => (t.length > 60000 ? `${t.slice(0, 60000)}\n[... ${t.length - 60000} more characters not shown]` : t)
-        const block = (title: string, text: string) => out.push(`### ${title}`, "<<<UNTRUSTED", clip(text.trimEnd()), "UNTRUSTED>>>", "")
+        // Nothing omitted is approved: an item whose packet would leave out changed content (a
+        // binary file, a diff cut short) is held without asking the reviewer.
+        const sent: Array<typeof toReview[number]> = []
         for (const i of toReview) {
+          const lines: Array<string> = []
+          const omitted: Array<string> = []
+          const block = (title: string, text: string) => {
+            const t = text.trimEnd()
+            if (t.length > MAX_REVIEW_DIFF) omitted.push(`${title}: over ${MAX_REVIEW_DIFF} characters`)
+            else if (/^Binary files .* differ$/m.test(t)) omitted.push(`${title}: a binary file`)
+            else lines.push(`### ${title}`, "<<<UNTRUSTED", t, "UNTRUSTED>>>", "")
+          }
           if (i.kind === "added") {
-            out.push(`## Item ${keyOf(i)}`, `Source ${i.source}: ${i.path} is new upstream at ${i.latest}, in a plugin the collection follows. Applying adds it to ${i.plugin} as ${i.to}.`, "")
+            lines.push(`## Item ${keyOf(i)}`, `Source ${i.source}: ${i.path} is new upstream at ${i.latest}, in a plugin the collection follows. Applying adds it to ${i.plugin} as ${i.to}.`, "")
             block("New files (diff)", yield* itemDiff(i))
-            continue
-          }
-          if (i.kind === "manifest") {
-            out.push(`## Item ${keyOf(i)}`, `Source ${i.source}: the description of the followed plugin ${i.path} changed. Applying sets it as ${i.plugin}'s description.`, "")
+          } else if (i.kind === "manifest") {
+            lines.push(`## Item ${keyOf(i)}`, `Source ${i.source}: the description of the followed plugin ${i.path} changed. Applying sets it as ${i.plugin}'s description.`, "")
             block("Plugin manifest (diff)", yield* itemDiff(i))
+          } else {
+            const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
+            lines.push(`## Item ${i.plugin}/${i.part}`, `Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ")}.`, "")
+            for (const f of i.codeChanged ?? []) block(`Changed file ${f} (diff)`, yield* diffOf(i, `${part.path}/${f}`))
+            for (const f of i.licenseChanged ?? []) block(`License file ${f} (diff)`, yield* diffOf(i, f))
+            if (i.adaptStale) {
+              block("Upstream SKILL.md (diff)", yield* diffOf(i, `${part.path}/SKILL.md`))
+              lines.push("### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, "")
+            }
+            if (i.upstream === "no-base") omitted.push("no diff: the imported version is no longer in the cache")
+          }
+          if (omitted.length) {
+            yield* Console.log(`\n${keyOf(i)}: held without review; the reviewer would not see all of it (${omitted.join("; ")}). Read it yourself (\`tbx upgrade --preview --diff\`), then \`tbx upgrade --reviewed\`.`)
             continue
           }
-          const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
-          out.push(`## Item ${i.plugin}/${i.part}`, `Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ")}.`, "")
-          for (const f of i.codeChanged ?? []) block(`Changed file ${f} (diff)`, yield* diffOf(i, `${part.path}/${f}`))
-          for (const f of i.licenseChanged ?? []) block(`License file ${f} (diff)`, yield* diffOf(i, f))
-          if (i.adaptStale) {
-            block("Upstream SKILL.md (diff)", yield* diffOf(i, `${part.path}/SKILL.md`))
-            out.push("### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, "")
-          }
-          if (i.upstream === "no-base") out.push("The imported version is no longer in the cache, so no diff can be shown: hold.", "")
+          out.push(...lines)
+          sent.push(i)
         }
         const reviewer = yield* Reviewer
-        const answer = yield* reviewer.review(out.join("\n"))
-        yield* Console.log(`\nReviewer (${answer.label}) read ${toReview.length} item(s).`)
-        if ("problem" in answer) yield* Console.log(`${answer.problem}\nNothing from the review is applied.`)
-        else {
-          for (const i of toReview) {
+        const answer = sent.length ? yield* reviewer.review(out.join("\n")) : undefined
+        if (answer) yield* Console.log(`\nReviewer (${answer.label}) read ${sent.length} item(s).`)
+        if (answer && "problem" in answer) yield* Console.log(`${answer.problem}\nNothing from the review is applied.`)
+        else if (answer) {
+          for (const i of sent) {
             const v: Verdict | undefined = answer.verdicts.get(keyOf(i))
             if (!v) {
               yield* Console.log(`\n${keyOf(i)}: no verdict; held.`)
