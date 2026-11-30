@@ -41,7 +41,7 @@ test("catalog: entries with depth and decisions per part, and what the collectio
   const rows = JSON.parse(run("--json", "--min-depth", "read", "--parts").stdout) as { schema: number; rows: Array<Record<string, unknown>> }
   assert.equal(rows.schema, 1)
   assert.deepEqual(rows.rows.map((r) => `${r.id}:${r.path}`), ["context:server", "wordsmith:skills/edit", "wordsmith:skills/speak"])
-  assert.deepEqual(Object.keys(rows.rows[1]!).sort(), ["categories", "collection", "decision", "depth", "flags", "id", "input", "license", "maintainer", "path", "basis", "summary", "taken"].sort())
+  assert.deepEqual(Object.keys(rows.rows[1]!).sort(), ["categories", "collection", "decision", "depth", "flags", "id", "input", "license", "maintainer", "path", "basis", "summary", "taken", "freshness"].sort())
   const entries = JSON.parse(run("--json", "--decision", "deny").stdout) as { rows: Array<{ id: string; denied: boolean; parts: Array<{ path: string }> }> }
   assert.deepEqual(entries.rows.map((r) => [r.id, r.denied, r.parts.map((p) => p.path)]), [["noise", true, ["."]]])
 })
@@ -130,6 +130,12 @@ test("the import gate: deny, another input, another collection; refusals write n
   assert.equal(v2, git(up, ["rev-parse", "HEAD"]))
   const outdated = run(["outdated"]).stdout
   assert.match(outdated, /more\/skills\/rhyme\twordsmith [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+
+  // Freshness, offline from the cache: rhyme changed upstream since it was read; edit did not.
+  assert.match(outdated, /catalog {6}wordsmith\t.*1 read part changed since the review \(rhyme\)/)
+  assert.match(run(["catalog", "--changed-since", "review", "--parts"]).stdout, /^wordsmith:skills\/rhyme {2}read {2}allow {2}in more {2}\(changed upstream since review\)\n\n1 of 5 entries/)
+  const fresh = JSON.parse(run(["catalog", "wordsmith", "--json", "--parts"]).stdout) as { rows: Array<{ path: string; freshness: { review?: string } }> }
+  assert.deepEqual(fresh.rows.map((r) => [r.path, r.freshness.review]), [["skills/edit", "current"], ["skills/rhyme", "changed"], ["skills/speak", "current"]])
 })
 
 test("the import gate across collections: an entry approves only the collection that holds it; project servers need an allow", () => {

@@ -10,6 +10,8 @@ import {
   acceptPublisher, approve, CatalogRefused, commitIn, deny, entryIn, entryWrite, expand, kindOf, observe, partsAt, recordReviews, sameFacts, takenFrom, today, upstreamWrite
 } from "../curation/catalog.ts"
 import type { Depth } from "../curation/gate.ts"
+import type { PartFreshness } from "../curation/freshness.ts"
+import { changedSince, freshnessOf } from "../curation/freshness.ts"
 import { depthOf, partsOf } from "../curation/gate.ts"
 import { probe, sourceIdFor } from "../curation/import-url.ts"
 import type { CatalogEntry, CatalogRecord } from "../store/catalog-schema.ts"
@@ -27,6 +29,12 @@ const labelOf = (m: StoreApi) => (m.followed ? Option.match(m.from, { onNone: ()
 
 // ---------- the query ----------
 
+/** What a part line says about upstream: only changes (the doubts are in --json). */
+const freshNote = (f: PartFreshness) => {
+  const moved = (v: PartFreshness["listed"] | undefined) => v === "changed" || v === "removed"
+  return moved(f.review) ? `  (${f.review} upstream since review)` : moved(f.listed) ? `  (${f.listed} upstream since listed)` : ""
+}
+
 interface PartRow {
   readonly path: string
   readonly depth: Depth
@@ -37,6 +45,7 @@ interface PartRow {
   readonly flags: ReadonlyArray<string>
   readonly check?: { readonly errors: number; readonly warnings: number }
   readonly taken: ReadonlyArray<string>
+  readonly freshness: PartFreshness
 }
 interface EntryRow {
   readonly collection: string
@@ -57,6 +66,7 @@ interface EntryRow {
 const entryRows = Effect.fnUntraced(function*(m: StoreApi, id: string, r: CatalogRecord) {
   const e = r.entry
   const taken = yield* takenFrom(m, id)
+  const fresh = yield* freshnessOf(m, r)
   const parts = partsOf(r).map((path): PartRow => {
     const p = e.parts[path]
     const d = p?.decision
@@ -73,7 +83,8 @@ const entryRows = Effect.fnUntraced(function*(m: StoreApi, id: string, r: Catalo
       taken: [
         ...taken.parts.filter((t) => t.path === path).map((t) => `${t.plugin}${lastSegment(t.local) === lastSegment(path) ? "" : ` as ${lastSegment(t.local)}`}`),
         ...(path === SERVER_PART && taken.server ? [taken.server] : [])
-      ]
+      ],
+      freshness: fresh.get(path) ?? { listed: "unknown" }
     }
   })
   return {
@@ -108,6 +119,7 @@ const query = {
   maintainer: optional("maintainer", "Entries whose maintainer contains this"),
   flag: Flag.Literals("flag", ["scripts", "network", "paid-api", "writes-outside-project", "credentials", "unpinned-dependency"]).pipe(Flag.withDescription("Parts with this risk flag"), Flag.optional),
   check: Flag.Literals("check", ["pass", "fail"]).pipe(Flag.withDescription("Parts whose package check (in upstream.json) passes or fails"), Flag.optional),
+  changedSince: Flag.Literals("changed-since", ["listed", "review"]).pipe(Flag.withDescription("Parts that changed upstream (in the source cache; `tbx update` fetches) since the listing or since their review"), Flag.optional),
   taken: Flag.Boolean("taken").pipe(Flag.withDescription("Parts the collection takes (a recipe or its server)"), Flag.withDefault(false)),
   notTaken: Flag.Boolean("not-taken").pipe(Flag.withDescription("Parts it does not take"), Flag.withDefault(false)),
   collection: optional("collection", "Entries of this listed collection (its folder, folder name or URL)"),
@@ -144,9 +156,10 @@ const runQuery = Effect.fnUntraced(function*(q: { readonly [K in keyof typeof qu
     has(q.basis, (b) => p.decision === "allow" && p.basis === b) &&
     has(q.flag, (f) => p.flags.includes(f)) &&
     has(q.check, (c) => p.check !== undefined && (c === "pass") === (p.check.errors === 0)) &&
+    has(q.changedSince, (c) => changedSince(p.freshness, c)) &&
     (!q.taken || p.taken.length > 0) &&
     (!q.notTaken || p.taken.length === 0)
-  const partFiltered = Option.isSome(q.depth) || Option.isSome(q.minDepth) || Option.isSome(q.decision) || Option.isSome(q.basis) || Option.isSome(q.flag) || Option.isSome(q.check) || q.taken || q.notTaken
+  const partFiltered = Option.isSome(q.depth) || Option.isSome(q.minDepth) || Option.isSome(q.decision) || Option.isSome(q.basis) || Option.isSome(q.flag) || Option.isSome(q.check) || Option.isSome(q.changedSince) || q.taken || q.notTaken
 
   const rows: Array<EntryRow> = []
   let total = 0
@@ -174,7 +187,7 @@ const runQuery = Effect.fnUntraced(function*(q: { readonly [K in keyof typeof qu
   if (!rows.length) return yield* Console.log(`No catalog entry matches${q.words.length ? `: ${q.words.join(" ")}` : ""}.`)
   const qualified = (r: EntryRow) => (r.followed ? `${r.collection.split("/").at(-1)}:${r.id}` : r.id)
   const partLine = (p: PartRow) =>
-    `${p.path}  ${p.depth}  ${p.decision}${p.basis === "upgrade" ? " (approved without reading)" : ""}${p.taken.length ? `  in ${p.taken.join(", ")}` : ""}${p.check && p.check.errors ? `  check: ${p.check.errors} error(s)` : ""}${q.full && p.summary ? `\n        ${p.summary}` : ""}${q.full && p.flags.length ? `\n        flags: ${p.flags.join(", ")}` : ""}`
+    `${p.path}  ${p.depth}  ${p.decision}${p.basis === "upgrade" ? " (approved without reading)" : ""}${p.taken.length ? `  in ${p.taken.join(", ")}` : ""}${p.check && p.check.errors ? `  check: ${p.check.errors} error(s)` : ""}${freshNote(p.freshness)}${q.full && p.summary ? `\n        ${p.summary}` : ""}${q.full && p.flags.length ? `\n        flags: ${p.flags.join(", ")}` : ""}`
   for (const r of rows) {
     if (q.parts) {
       for (const p of r.parts) yield* Console.log(`${qualified(r)}:${partLine(p)}`)

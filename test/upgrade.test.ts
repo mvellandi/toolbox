@@ -71,7 +71,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   const entry = JSON.parse(fs.readFileSync(path.join(coll, "catalog/up/entry.json"), "utf8"))
   assert.deepEqual([entry.parts["skills/helper"].decision.basis, entry.parts["skills/helper"].decision.commit, entry.parts["skills/helper"].review.commit === head], ["upgrade", head, false])
   assert.match(ok(["outdated"]), /Approved without reading .*\n {2}up:skills\/helper\tapproved \d{4}-\d{2}-\d{2} at [0-9a-f]{7}; last read 2026-11-01 at [0-9a-f]{7}/)
-  assert.match(ok(["catalog", "--basis", "upgrade", "--parts"]), /^up:skills\/helper {2}read {2}allow \(approved without reading\) {2}in p2\n/)
+  assert.match(ok(["catalog", "--basis", "upgrade", "--parts"]), /^up:skills\/helper {2}read {2}allow \(approved without reading\) {2}in p2 {2}\(changed upstream since review\)\n/)
   const p2 = JSON.parse(fs.readFileSync(path.join(coll, "plugins/p2/recipe.json"), "utf8"))
   assert.equal(p2.parts[0].revision, head)
   assert.equal(p2.parts[0].input, `git:${git(up, ["rev-parse", `${head}:skills/helper`])}`)

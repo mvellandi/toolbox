@@ -102,6 +102,18 @@ export const listFiles = Effect.fnUntraced(function*(repo: string, commit: strin
   return r.exitCode === 0 ? r.stdout.split("\n").filter(Boolean) : []
 })
 
+/** Every path at a commit (folders too) with its object id, in one call; None when git cannot list it. */
+export const objectIds = Effect.fnUntraced(function*(repo: string, commit: string) {
+  const r = yield* (yield* Git).run(repo, ["ls-tree", "-r", "-t", "-z", "--full-tree", commit])
+  if (r.exitCode !== 0) return Option.none<ReadonlyMap<string, string>>()
+  const ids = new Map<string, string>()
+  for (const line of r.stdout.split("\0")) {
+    const tab = line.indexOf("\t")
+    if (tab > 0) ids.set(line.slice(tab + 1), line.slice(0, tab).split(" ")[2]!)
+  }
+  return Option.some<ReadonlyMap<string, string>>(ids)
+})
+
 /** A file's text at a commit; None when it does not exist there or its contents are not cached. */
 export const fileAt = Effect.fnUntraced(function*(repo: string, commit: string, path: string) {
   const r = yield* (yield* Git).run(repo, ["show", `${commit}:${path}`])

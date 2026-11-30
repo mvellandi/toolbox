@@ -146,7 +146,8 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   assert.ok(json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"))
   const after = ok(["outdated"])
   assert.match(after, /up to date {3}mine\/skills\/c\t/)
-  assert.doesNotMatch(after, /needs review|plugin\.json/)
+  // The catalog line may name the manifest: the fixture approved every file, and the manifest changed since that review.
+  assert.doesNotMatch(after.split("\n").filter((l) => !l.startsWith("catalog")).join("\n"), /needs review|plugin\.json/)
 })
 
 test("import of a harness plugin: its skills, the folders they link to and license files; harness-only parts are left out", () => {

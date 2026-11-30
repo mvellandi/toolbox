@@ -1,6 +1,6 @@
 # The catalog: listing, review and the import gate (design note)
 
-Status: **built on branch `catalog-redesign`** (steps 1 to 3, and most of 4), 2026-11-30; the two collections are not migrated yet, so the owner's bundle is unchanged. What the build settled differently from the text below is under "As built". Two outside reviews of 2026-11-30 agreed on its direction; where they differed, the choice is in "Decisions for the owner". A third review of this note found gaps a builder would have had to guess at (what a part is for a whole plugin and for a server, the gate as an invariant, the revision an import takes, the cutover); they are closed below.
+Status: **built**, 2026-11-30: steps 1 to 6 are on `main`, and both collections are migrated (their `CATALOG.md` is gone). Step 7 (folding `sources.json` into the catalog) is open. What the build settled differently from the text below is under "As built". Two outside reviews of 2026-11-30 agreed on its direction; where they differed, the choice is in "Decisions for the owner". A third review of this note found gaps a builder would have had to guess at (what a part is for a whole plugin and for a server, the gate as an invariant, the revision an import takes, the cutover); they are closed below.
 
 The owner starts catalog management from scratch: no part of today's `CATALOG.md`, its parsers or the pending-stub flow is kept. The 17 existing entries are converted once (see "Migration").
 
@@ -268,7 +268,7 @@ Estimate from the reviews: under a day of agent work, and two to four hours of o
 6. **Docs:** `docs/sources.md`, `toolbox-curate`, the `AGENTS.md` layout lines for `src/store/` and `src/curation/`.
 7. **`sources.json` folded into the catalog:** builds, availability and the source cache resolve a recipe part's `source` through the entry's locator.
 
-## As built (branch `catalog-redesign`)
+## As built
 
 - **Check results are counts.** The package check has no problem codes, so `upstream.json` records `"check": {"errors": n, "warnings": n}` per part. Messages stay out (they can quote upstream text). `--check pass|fail` reads the error count.
 - **No `claims` yet** in `upstream.json` (what a source states about a harness); `madeFor` is written by hand.
@@ -276,10 +276,12 @@ Estimate from the reviews: under a day of agent work, and two to four hours of o
 - **`install: project` is recorded, not enforced:** the `allow` on the `server` part replaces the old condition.
 - **`tbx import` has no `--in`:** a new source is listed with `tbx catalog add --in <collection>`, and an import goes to the collection that holds the source.
 - **The demo collection** has no sources and no project servers, so it gets `catalog/categories.json` only. `tbx verify` approves its own throwaway slow server in its copy of the demo.
-- **Queries:** every flag of "Queries" except `--changed-since`, which waits for step 5. `--json` part rows have no `freshness` yet.
+- **Queries:** every flag of "Queries". `--json` part rows have `freshness: {listed, review?}`, each `current`, `changed`, `removed`, `unknown`, `not-fetched` or `untracked` (a locator with no change signal, or a part `upstream.json` does not record). Text rows name only changes ("changed upstream since review").
+- **Freshness** is computed offline from the cache with one `git ls-tree` per entry (`src/curation/freshness.ts`). `outdated` adds the review drift to each catalog row ("N read parts changed since the review"). A server's review is compared with the current definition's digest. `update` fetches what it fetched before (sources, server pins, vendor installers): an `npm` locator records no version to compare, so a tool on npm stays `untracked`, and a server's version is already covered by its pin.
 - **Approval drift:** `outdated` shows each part approved on `basis: upgrade` with the date and commit of the approval and of the last review, not a count of upgrades.
 - **Copied collections:** `tbx import <collection-url>` rewrites every decision of the copy's `entry.json` files to `pending` with the publisher's kept, and says how to accept them (`tbx catalog allow <id> --publisher --all`).
-- **Tests:** `test/catalog.test.ts` (query, checks, gate), the gate cases in `test/import.test.ts`, `test/recipes.test.ts` (a new skill of a followed plugin is held), `test/upgrade.test.ts` (approvals move) and `test/vendor.test.ts` (a paid source reviewed without its text reaching the collection). Fixtures that are not about the catalog approve their upstream whole with `approveAll` (`test/fixtures.ts`), a test convenience.
+- **Found while migrating:** a repository whose root is a plugin listed no parts (fixed in `observe`), and blob downloads from GitHub failed (`fetchObjects` now skips negotiation, as git's own lazy fetch does).
+- **Tests:** `test/catalog.test.ts` (query, checks, gate, freshness), the gate cases in `test/import.test.ts`, `test/recipes.test.ts` (a new skill of a followed plugin is held), `test/upgrade.test.ts` (approvals move) and `test/vendor.test.ts` (a paid source reviewed without its text reaching the collection). Fixtures that are not about the catalog approve their upstream whole with `approveAll` (`test/fixtures.ts`), a test convenience.
 
 ## Code touchpoints
 

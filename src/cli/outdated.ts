@@ -39,15 +39,16 @@ const catalogNote = (r: CatalogRow) => {
   if (r.state === "no-commit") return "the entry has no listing (upstream.json) and no review with a commit"
   if (r.state === "no-base") return `commit ${r.reviewed} is not in the source cache`
   if (r.state === "unknown") return "cannot tell: git could not compare the commits"
-  if (r.state === "current") return "entry looked at the newest commit"
-  if (r.state === "unchanged") return `newer commit, no file changed${r.scope ? ` in ${r.scope}/` : ""}`
+  const drift = r.reviewDrift?.length ? `; ${r.reviewDrift.length} read ${r.reviewDrift.length === 1 ? "part" : "parts"} changed since the review (${nameList(r.reviewDrift)})` : ""
+  if (r.state === "current") return `entry looked at the newest commit${drift}`
+  if (r.state === "unchanged") return `newer commit, no file changed${r.scope ? ` in ${r.scope}/` : ""}${drift}`
   const notes: Array<string> = []
   if (r.added?.length) notes.push(`${r.added.length} skills added (${nameList(r.added)})`)
   if (r.removed?.length) notes.push(`${r.removed.length} removed (${nameList(r.removed)})`)
   if (r.changed?.length) notes.push(`${r.changed.length} changed (${nameList(r.changed)})`)
   if (r.license?.length) notes.push(`license file changed (${r.license.join(", ")})`)
   if (r.otherFiles) notes.push(`${r.otherFiles} other files changed`)
-  return `${notes.join("; ")}; re-read what matters (\`tbx catalog refresh\`, \`tbx catalog reviewed\`)`
+  return `${notes.join("; ")}${drift}; re-read what matters (\`tbx catalog refresh\`, \`tbx catalog reviewed\`)`
 }
 
 const approvalNote = (r: ApprovalRow) =>

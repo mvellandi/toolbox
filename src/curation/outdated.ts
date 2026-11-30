@@ -17,6 +17,8 @@ import type { PluginRecipe } from "../store/recipe.ts"
 import type { UpstreamPart } from "../store/schema.ts"
 import { frontmatter } from "../store/frontmatter.ts"
 import { collectionRoot, Store } from "../store/store.ts"
+import type { PartFreshness } from "./freshness.ts"
+import { changedSince, freshnessOf } from "./freshness.ts"
 import type { CatalogRecord } from "../store/catalog-schema.ts"
 
 const short = (sha: string) => sha.slice(0, 7)
@@ -66,6 +68,8 @@ export interface CatalogRow {
   readonly changed?: ReadonlyArray<string>
   readonly license?: ReadonlyArray<string>
   readonly otherFiles?: number
+  /** Parts read at an input that upstream has since changed or removed (review drift). */
+  readonly reviewDrift?: ReadonlyArray<string>
 }
 export interface AdapterRow {
   readonly kind: "adapter"
@@ -313,7 +317,12 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
   const catalog = yield* store.catalog
   for (const id of Object.keys(sources)) {
     const r = at.get(id)
-    if (r) rows.push(yield* catalogFreshness(id, r.repo, r.head, catalog.entries.get(id)))
+    if (!r) continue
+    const record = catalog.entries.get(id)
+    const row = yield* catalogFreshness(id, r.repo, r.head, record)
+    const fresh = record ? yield* freshnessOf(store, record) : new Map<string, PartFreshness>()
+    const drift = [...fresh].filter(([, f]) => changedSince(f, "review")).map(([p]) => p).sort()
+    rows.push(drift.length ? { ...row, reviewDrift: drift } : row)
   }
   for (const [id, r] of catalog.entries) {
     for (const [path, p] of Object.entries(r.entry.parts)) {
