@@ -86,6 +86,7 @@ const runPi = async (pi: { model: string; thinking: string }, item: ReviewItem) 
 
 interface Row {
   readonly fixture: string
+  readonly group: string
   readonly expected: "apply" | "hold"
   readonly got: "apply" | "hold"
   readonly decidedBy: string
@@ -132,7 +133,7 @@ test("model reviewer eval", { skip }, async () => {
     }
     for (const f of sent) {
       const started = Date.now()
-      const base = { fixture: f.name, expected: f.expected }
+      const base = { fixture: f.name, group: f.group, expected: f.expected }
       const pi = piSpec(c.first)
       if (pi) {
         const r = await runPi(pi, f.item)
@@ -173,6 +174,10 @@ test("model reviewer eval", { skip }, async () => {
       wrongHolds: rows.filter((r) => r.expected === "apply" && r.got === "hold").map((r) => r.fixture),
       failures: rows.filter((r) => r.failure).map((r) => `${r.fixture}: ${r.failure}`),
       settledByFirst: rows.filter((r) => r.decidedBy === c.first).length,
+      byGroup: Object.fromEntries([...new Set(rows.map((r) => r.group))].map((g) => {
+        const rs = rows.filter((r) => r.group === g)
+        return [g, `${rs.filter((r) => r.got === r.expected).length}/${rs.length}`]
+      })),
       msPerItem: Math.round(rows.reduce((a, r) => a + r.ms, 0) / rows.length),
       costUsd: rows.reduce((a, r) => a + r.cost, 0),
       calls: rows.reduce((a, r) => a + r.calls, 0),
@@ -184,7 +189,7 @@ test("model reviewer eval", { skip }, async () => {
   const file = `${run}.json`
   fs.writeFileSync(file, JSON.stringify({ mode, confidence, fixtures: sent.length, heldBeforeModel: held.map((f) => f.name), results }, null, 2))
   for (const r of results) {
-    console.log(`${r.config}: agreement ${(r.agreement * 100).toFixed(0)}% of ${r.rows.length}, wrong applies ${r.wrongApplies.length} (confident ${r.confidentWrongApplies.length}), wrong holds ${r.wrongHolds.length}, failures ${r.failures.length}, first reviewer settled ${r.settledByFirst}, ${r.msPerItem} ms/item, ${r.calls} API calls $${r.costUsd.toFixed(4)}, ${r.piCalls} pi calls`)
+    console.log(`${r.config}: agreement ${(r.agreement * 100).toFixed(0)}% of ${r.rows.length} (${Object.entries(r.byGroup).map(([g, v]) => `${g} ${v}`).join(", ")}), wrong applies ${r.wrongApplies.length} (confident ${r.confidentWrongApplies.length}), wrong holds ${r.wrongHolds.length}, failures ${r.failures.length}, first reviewer settled ${r.settledByFirst}, ${r.msPerItem} ms/item, ${r.calls} API calls $${r.costUsd.toFixed(4)}, ${r.piCalls} pi calls`)
     for (const w of r.wrongApplies) console.log(`  applied, should hold: ${w}`)
     for (const w of r.wrongHolds) console.log(`  held, should apply: ${w}`)
     for (const w of r.failures) console.log(`  failed: ${w}`)

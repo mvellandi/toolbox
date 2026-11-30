@@ -141,7 +141,9 @@ export const reviewerSetup = Effect.fnUntraced(function*(file: string) {
     if (!(confidence >= 0 && confidence <= 1)) return yield* new ReviewerMissing({ file, reason: `${file}: "review.confidence" is a probability, from 0 to 1` })
     const esc = cfg.review.escalate
     const pi = typeof esc === "object" ? piSetup(esc.pi.model, esc.pi.thinking ?? "medium", esc.pi.timeoutSeconds ?? 600, send) : undefined
-    const label = `${cfg.review.provider}, ${model}${esc ? `, escalating to ${pi ? pi.label : esc} under ${confidence}` : ""}`
+    // The threshold applies only to decisions, which carry a probability.
+    const threshold = cfg.review.mode === "decision" ? ` under ${confidence}` : ""
+    const label = `${cfg.review.provider}, ${model}${esc ? `, escalating to ${pi ? pi.label : esc}${threshold}` : ""}`
     const destinations: ReadonlyArray<Destination> = pi ? [cfg.review.provider, "pi"] : [cfg.review.provider]
     return { kind: "model", label, destination: cfg.review.provider, destinations, config: { ...cfg.review, model, confidence }, pi, send } satisfies Setup
   }
