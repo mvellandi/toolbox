@@ -13,6 +13,7 @@ import { list } from "./cli/list.ts"
 import { outdated } from "./cli/outdated.ts"
 import { adaptCommand, addPluginCommand, createCommand, dropCommand, importCommand, moveCommand, removePluginCommand } from "./cli/recipes.ts"
 import { report } from "./cli/report.ts"
+import { reviewer } from "./cli/reviewer.ts"
 import { skills } from "./cli/skills.ts"
 import { source } from "./cli/source.ts"
 import { status } from "./cli/status.ts"
@@ -43,6 +44,7 @@ const tbx = Command.make("tbx").pipe(
     recoverCommand,
     removePluginCommand,
     report,
+    reviewer,
     skills,
     source,
     status,

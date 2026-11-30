@@ -23,9 +23,23 @@ const result = await build({
     ].join("\n")
   }
 })
-// Licenses of the npm packages inside the bundle, shipped next to it.
+// The model reviewer's provider, loaded only by `upgrade --review` with a configured provider
+// (src/curation/reviewer.ts): too large for the main bundle's budget, and no other command needs it.
+const review = await build({
+  entryPoints: ["src/review/model.ts"],
+  outfile: "dist/tbx-review.mjs",
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22.19",
+  minify: true,
+  legalComments: "eof",
+  metafile: true,
+  banner: { js: 'import { createRequire as __tbxCreateRequire } from "node:module"; const require = __tbxCreateRequire(import.meta.url);' }
+})
+// Licenses of the npm packages inside the bundles, shipped next to them.
 const packages = new Set()
-for (const input of Object.keys(result.metafile.inputs)) {
+for (const input of [...Object.keys(result.metafile.inputs), ...Object.keys(review.metafile.inputs)]) {
   const m = input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//)
   if (m) packages.add(m[1])
 }
@@ -36,7 +50,7 @@ const notices = [...packages].sort().map((name) => {
   const extra = existsSync(`${dir}/THIRD_PARTY_NOTICES.md`) ? `\n${readFileSync(`${dir}/THIRD_PARTY_NOTICES.md`, "utf8")}` : ""
   return `${name}@${meta.version} (${meta.license})\n\n${file ? readFileSync(`${dir}/${file}`, "utf8").trim() : "(no license file)"}${extra}`
 })
-writeFileSync("dist/THIRD_PARTY_LICENSES.txt", `The bundled dist/tbx.mjs includes these packages.\n\n${notices.join(`\n\n${"-".repeat(72)}\n\n`)}\n`)
+writeFileSync("dist/THIRD_PARTY_LICENSES.txt", `The bundles dist/tbx.mjs and dist/tbx-review.mjs include these packages.\n\n${notices.join(`\n\n${"-".repeat(72)}\n\n`)}\n`)
 
 if (process.argv.includes("--analyze")) {
   const { analyzeMetafile } = await import("esbuild")

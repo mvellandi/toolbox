@@ -15,12 +15,14 @@ import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/out
 import { installers, outdatedRows, prefetchFollowed, serverPins } from "../curation/outdated.ts"
 import { entryWrite, withEntries } from "../curation/catalog.ts"
 import { allowOf, authorizeImport, movedApproval, refusalLines, serverInput } from "../curation/gate.ts"
+import { reviewItem } from "../curation/review-packet.ts"
+import type { ReviewItem } from "../curation/review-packet.ts"
 import { Reviewer } from "../curation/reviewer.ts"
-import type { Verdict } from "../curation/reviewer.ts"
 import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
 import type { CatalogEntry } from "../store/catalog-schema.ts"
 import { SERVER_PART } from "../store/catalog-schema.ts"
+import { accessOf } from "../store/schema.ts"
 import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
@@ -83,6 +85,8 @@ export const update = Command.make(
 
 type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & {
   recommended?: boolean
+  /** Read by the reviewer (`--review`): applied only on its recommendation. */
+  underReview?: boolean
   proposal?: { description: string | null; short: string | null }
   /** Why the catalog holds it: the part has no allow (a new part needs `tbx catalog allow`). */
   held?: string | undefined
@@ -92,8 +96,6 @@ type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: st
 const keyOf = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : i.kind === "added" ? `${i.plugin}/${i.to}` : i.kind === "manifest" ? `${i.plugin}/plugin.json` : `${i.plugin}/${i.part}`)
 /** git's empty tree: a diff from it shows every file of a new folder. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-/** The longest diff the reviewer is shown; an item with a longer one is held, never cut. */
-const MAX_REVIEW_DIFF = 60_000
 
 const ask = (question: string) =>
   Effect.promise(async () => {
@@ -206,66 +208,67 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       return (yield* git.run(at.repo, ["diff", f.revision, at.head, "--", ...["plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "gemini-extension.json"].map((m) => `${i.path}/${m}`)])).stdout
     })
 
-    // --review: the reviewer reads what needs review; what it recommends counts as reviewed.
+    // --review: the reviewer reads every changed part, ready ones too. Only what it recommends is
+    // applied: a hold, no answer, a failure or an item it may not receive stays out, also with --yes.
     if (review && !reviewed) {
+      const sourceList = yield* s.sources
       const toReview = items.filter((i): i is (SkillRow | AddedRow | ManifestRow) & Item =>
-        i.kind !== "server" && (i.kind === "skill" ? i.needsReview && i.class !== "kept" : true) && heads.has(i.source))
-      if (toReview.length) {
-        const out = ["# Upstream changes to review", ""]
-        // Nothing omitted is approved: an item whose packet would leave out changed content (a
-        // binary file, a diff cut short) is held without asking the reviewer.
-        const sent: Array<typeof toReview[number]> = []
-        for (const i of toReview) {
-          const lines: Array<string> = []
-          const omitted: Array<string> = []
-          const block = (title: string, text: string) => {
-            const t = text.trimEnd()
-            if (t.length > MAX_REVIEW_DIFF) omitted.push(`${title}: over ${MAX_REVIEW_DIFF} characters`)
-            else if (/^Binary files .* differ$/m.test(t)) omitted.push(`${title}: a binary file`)
-            else lines.push(`### ${title}`, "<<<UNTRUSTED", t, "UNTRUSTED>>>", "")
-          }
-          if (i.kind === "added") {
-            lines.push(`## Item ${keyOf(i)}`, `Source ${i.source}: ${i.path} is new upstream at ${i.latest}, in a plugin the collection follows. Applying adds it to ${i.plugin} as ${i.to}.`, "")
-            block("New files (diff)", yield* itemDiff(i))
-          } else if (i.kind === "manifest") {
-            lines.push(`## Item ${keyOf(i)}`, `Source ${i.source}: the description of the followed plugin ${i.path} changed. Applying sets it as ${i.plugin}'s description.`, "")
-            block("Plugin manifest (diff)", yield* itemDiff(i))
-          } else {
-            const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
-            lines.push(`## Item ${i.plugin}/${i.part}`, `Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ")}.`, "")
-            for (const f of i.codeChanged ?? []) block(`Changed file ${f} (diff)`, yield* diffOf(i, `${part.path}/${f}`))
-            for (const f of i.licenseChanged ?? []) block(`License file ${f} (diff)`, yield* diffOf(i, f))
-            if (i.adaptStale) {
-              block("Upstream SKILL.md (diff)", yield* diffOf(i, `${part.path}/SKILL.md`))
-              lines.push("### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, "")
-            }
-            if (i.upstream === "no-base") omitted.push("no diff: the imported version is no longer in the cache")
-          }
-          if (omitted.length) {
-            yield* Console.log(`\n${keyOf(i)}: held without review; the reviewer would not see all of it (${omitted.join("; ")}). Read it yourself (\`tbx upgrade --preview --diff\`), then \`tbx upgrade --reviewed\`.`)
+        i.kind !== "server" && i.held === undefined && heads.has(i.source) &&
+        (i.kind !== "skill" || (i.class !== "kept" && (i.upstream !== "unchanged" || i.needsReview))))
+      const packets: Array<ReviewItem> = []
+      for (const i of toReview) {
+        i.underReview = true
+        const access = sourceList[i.source] ? accessOf(sourceList[i.source]!) : "private"
+        if (i.kind === "added") {
+          packets.push(reviewItem({ id: keyOf(i), access, context: [`Source ${i.source}: ${i.path} is new upstream at ${i.latest}, in a plugin the collection follows. Applying adds it to ${i.plugin} as ${i.to}.`], diffs: [{ title: "New files (diff)", text: yield* itemDiff(i) }] }))
+          continue
+        }
+        if (i.kind === "manifest") {
+          packets.push(reviewItem({ id: keyOf(i), access, context: [`Source ${i.source}: the description of the followed plugin ${i.path} changed. Applying sets it as ${i.plugin}'s description.`], diffs: [{ title: "Plugin manifest (diff)", text: yield* itemDiff(i) }] }))
+          continue
+        }
+        const part = partOf(i), recipe = all.find((r) => r.plugin === i.plugin)!.recipe, name = lastSegment(i.part)
+        const noBase = i.upstream === "no-base"
+        const diffs = noBase ? [] : [
+          { title: `Upstream ${part.path} (diff)`, text: yield* diffOf(i) },
+          ...(yield* Effect.forEach(i.licenseChanged ?? [], (f) => diffOf(i, f).pipe(Effect.map((text) => ({ title: `License file ${f} (diff)`, text })))))
+        ]
+        packets.push(reviewItem({
+          id: keyOf(i),
+          access,
+          context: [`Source ${i.source}, upstream path ${part.path}, ${i.commit}..${i.latest}.`, `Flagged: ${skillNotes(i).join("; ") || "text only"}.`],
+          diffs,
+          owner: i.adaptStale ? ["### The collection's current replacement (written by the owner)", `description: ${recipe.descriptions?.[name] ?? "(none)"}`, `short: ${recipe.summaries?.[name] ?? "(none)"}`, ""] : [],
+          noDiff: noBase ? "the imported version is no longer in the cache" : undefined
+        }))
+      }
+      // Nothing omitted is approved: an item whose packet leaves out changed content is held before the reviewer.
+      for (const p of packets.filter((p) => p.omitted.length)) {
+        yield* Console.log(`\n${p.id}: held without review; the reviewer would not see all of it (${p.omitted.join("; ")}). Read it yourself (\`tbx upgrade --preview --diff\`), then \`tbx upgrade --reviewed\`.`)
+      }
+      const sent = packets.filter((p) => !p.omitted.length)
+      if (sent.length) {
+        const outcome = yield* (yield* Reviewer).review(sent)
+        const read = sent.length - [...outcome.held.values()].filter((h) => h.includes("not sent to")).length
+        yield* Console.log(`\nReviewer (${outcome.label}) read ${read} item(s).`)
+        if (outcome.problem) yield* Console.log(`${outcome.problem}\nNothing it read is applied.`)
+        for (const p of sent) {
+          const i = toReview.find((x) => keyOf(x) === p.id)!
+          const v = outcome.verdicts.get(p.id)
+          if (!v) {
+            if (!outcome.problem || !outcome.held.get(p.id)?.startsWith("the reviewer failed")) yield* Console.log(`\n${p.id}: held: ${outcome.held.get(p.id) ?? "no verdict"}.`)
             continue
           }
-          out.push(...lines)
-          sent.push(i)
-        }
-        const reviewer = yield* Reviewer
-        const answer = sent.length ? yield* reviewer.review(out.join("\n")) : undefined
-        if (answer) yield* Console.log(`\nReviewer (${answer.label}) read ${sent.length} item(s).`)
-        if (answer && "problem" in answer) yield* Console.log(`${answer.problem}\nNothing from the review is applied.`)
-        else if (answer) {
-          for (const i of sent) {
-            const v: Verdict | undefined = answer.verdicts.get(keyOf(i))
-            if (!v) {
-              yield* Console.log(`\n${keyOf(i)}: no verdict; held.`)
-              continue
-            }
-            i.recommended = v.recommendation === "apply"
-            if (i.recommended && i.kind === "skill" && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
-            yield* Console.log(`\n${keyOf(i)}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}\n  ${v.summary ?? ""}`)
-            for (const risk of v.risks ?? []) yield* Console.log(`  risk: ${risk}`)
-            if (i.proposal?.description) yield* Console.log(`  new description: ${i.proposal.description}`)
-            if (i.proposal?.short) yield* Console.log(`  new short: ${i.proposal.short}`)
+          i.recommended = v.recommendation === "apply"
+          if (i.recommended && i.kind === "skill" && i.adaptStale) i.proposal = { description: v.description ?? null, short: v.short ?? null }
+          yield* Console.log(`\n${p.id}: ${i.recommended ? "APPLY" : "HOLD"}: ${v.reason ?? ""}${v.summary ? `\n  ${v.summary}` : ""}`)
+          if (v.model) {
+            const pr = (d: { readonly recommendation: string; readonly probability?: number | undefined }) => `${d.recommendation}${d.probability === undefined ? "" : `, p(apply) ${d.probability.toFixed(2)}`}`
+            yield* Console.log(`  decided by ${v.model} (${pr(v)})${v.first ? `; first ${v.first.model} (${pr(v.first)})` : ""}`)
           }
+          for (const risk of v.risks ?? []) yield* Console.log(`  risk: ${risk}`)
+          if (i.proposal?.description) yield* Console.log(`  new description: ${i.proposal.description}`)
+          if (i.proposal?.short) yield* Console.log(`  new short: ${i.proposal.short}`)
         }
       }
     }
@@ -274,9 +277,11 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       i.held !== undefined ? false
       : i.kind === "server"
         ? i.class === "ready" || (i.class === "review" && reviewed)
+        : !heads.has(i.source) ? false
+        : i.underReview ? i.recommended === true
         : i.kind === "added" || i.kind === "manifest"
-        ? heads.has(i.source) && (reviewed || i.recommended === true)
-        : (i.class === "ready" || i.class === "review") && heads.has(i.source) && (!i.needsReview || reviewed || i.recommended === true)
+        ? reviewed
+        : (i.class === "ready" || i.class === "review") && (!i.needsReview || reviewed)
     const title = keyOf
     const what = (i: Item) =>
       i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : i.kind === "added" ? `${i.source} ${i.latest}` : i.kind === "manifest" ? `${i.source} ${i.revision}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`
@@ -298,7 +303,9 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
 
     const apply = items.filter(willApply)
     if (!apply.length) {
-      const hint = items.some((i) => i.class === "review")
+      const hint = items.some((i) => i.underReview)
+        ? " To go on: read what the reviewer held yourself (`tbx upgrade --preview --diff`), then `tbx upgrade --reviewed`."
+        : items.some((i) => i.class === "review")
         ? " To go on: let the reviewer read them (`tbx upgrade --review`), or read them yourself (`tbx upgrade --preview --diff`), then `tbx upgrade --reviewed`."
         : ""
       yield* Console.log(`\nNothing to apply.${hint}`)
@@ -328,12 +335,13 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     // Approvals the confirmed upgrade moves (basis: upgrade, unless the new input is the one reviewed).
     const moved = new Map<string, CatalogEntry>()
     const unread: Array<string> = []
-    const moveApproval = (id: string, partPath: string, to: { input: string; commit?: string }) => {
+    const modelRead: Array<string> = []
+    const moveApproval = (id: string, partPath: string, to: { input: string; commit?: string }, recommended = false) => {
       const entry = moved.get(id) ?? catalog.entries.get(id)?.entry
       if (!entry || entry.parts[partPath]?.decision?.input === to.input) return
       const next = movedApproval(entry, partPath, { ...to, date: today })
       moved.set(id, next)
-      if (next.parts[partPath]?.decision?.basis === "upgrade") unread.push(`${id}:${partPath}`)
+      if (next.parts[partPath]?.decision?.basis === "upgrade") (recommended ? modelRead : unread).push(`${id}:${partPath}`)
     }
     // A plugin the collection follows: added folders become parts; a new description goes into its plugin.json.
     for (const i of apply) {
@@ -370,7 +378,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         ...(i.proposal?.short && r.recipe.summaries?.[name] !== undefined && { summaries: { ...r.recipe.summaries, [name]: i.proposal.short } })
       }
       next = next.map((x) => (x.plugin === i.plugin ? { ...x, recipe } : x))
-      moveApproval(i.source, partOf(i).path, { input: `git:${tree.value}`, commit: at.head })
+      moveApproval(i.source, partOf(i).path, { input: `git:${tree.value}`, commit: at.head }, i.recommended === true)
       touched.add(i.plugin)
       report.push(i.upstream === "unchanged" ? `${title(i)}: commit ${i.latest} recorded (skill unchanged)` : `${title(i)}: ${i.commit}..${i.latest}`)
       if (i.proposal?.description) report.push(`  new description for ${name} (from the reviewer)`)
@@ -407,6 +415,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     yield* applyWrites(s.root, writes)
     yield* Console.log(`\n${report.join("\n")}`)
     if (unread.length) yield* Console.log(`\nApproved without reading (the approval moved with this upgrade; \`tbx outdated\` lists them until a review):\n  ${unread.join("\n  ")}`)
+    if (modelRead.length) yield* Console.log(`\nRecommended by the reviewer, not read by you (recorded like an unread upgrade until model approvals exist; \`tbx outdated\` lists them):\n  ${modelRead.join("\n  ")}`)
 
     if (commit) {
       const changed = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers", "catalog"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3)).filter((f) => !dirty.includes(f))

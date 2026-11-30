@@ -1,6 +1,6 @@
 # Model review of upstream changes
 
-Status: **exploration, not scheduled**, 2026-11-30. A reference for a later build. Nothing here changes tbx until the owner picks it up; `tbx upgrade --review` keeps working as it does today.
+Status: **steps 1 to 4 built**, 2026-11-30 (see "As built"); step 5, the catalog format change, is proposed in docs/design/model-approvals.md and waits for the owner's review. No model has been run against the eval yet.
 
 ## Why
 
@@ -114,9 +114,20 @@ Small, local and deliberate (model calls cost money; see the owner's preference 
 
 Steps 1 to 4 change nothing for the owner until the config asks for the new reviewer; step 5 is the format change and comes last.
 
+## As built (2026-11-30)
+
+- **Two bundles.** `@effect/ai-openrouter` adds about 690 KB minified (its generated API schemas), which the main bundle's budget (1 MB) cannot hold; Effect's own AI modules add 64 KB. The provider lives in `dist/tbx-review.mjs` (`src/review/model.ts`), loaded only by `upgrade --review` with a configured provider, with plain data in and out, so the bundles share no Effect runtime. `npm pack` grows from about 313 KB to 585 KB.
+- **One call per item** (the open question below): each item gets its own decision and explanation, so an injection in one cannot steer another; four items at a time.
+- **The packet** (`src/curation/review-packet.ts`) shows the whole part's diff, Markdown included (the earlier packet showed only the code and license files of an item that needed review), plus the license files the change touches. The facts: files added, removed and changed, code files, executables, license files, hosts in added lines that no removed line had, and the `SKILL.md` frontmatter fields changed. **Not yet:** the package check's counts before and after.
+- **Every changed part goes to the reviewer** with `--review`, ready ones included; a skill whose upstream did not change (only the commit moves) is applied as before. `willApply` reads the verdict of every item under review: only `apply` applies.
+- **Configuration:** `review.provider` (only `openrouter`), `model`, `escalate`, `confidence` (0.8), `mode` (`decision` or `object`, the structured-output fallback), `timeoutSeconds` (120 per call), `apiUrl` (another OpenRouter-compatible endpoint), `send.premium` and `send.private`. `reviewer.timeoutSeconds` (1,200) for a command. A command reviewer now gets the rules at the top of its packet (pi keeps them as its system prompt).
+- **Commands:** `tbx reviewer show` (which reviewer, where each access level goes, whether a key is stored) and `tbx reviewer token openrouter` (the credential store, service `toolbox-reviewer-openrouter`; `OPENROUTER_API_KEY` also works).
+- **Until step 5,** an applied recommendation is recorded as `basis: upgrade`, and upgrade lists it apart ("Recommended by the reviewer, not read by you").
+- **Tests:** a fake OpenRouter (`test/fake-openrouter.mjs`) for the provider path (escalation, no tools, one item per call, the key never printed); fake command reviewers for hold, no answer, timeout, private sources; the packet in-process (`test/review-packet.test.ts`). The eval (`npm run eval`, `test/eval/`) has 25 fixtures: 11 apply, 14 hold, two of them held before any model call.
+
 ## Open questions
 
 - How well calibrated are the `Classify` probabilities per provider (logprobs or self-reported)? The eval answers it: how often a high-probability `apply` is wrong on the hold fixtures. If often, escalation keys on "hold" alone.
-- Is one call per item better than one per batch (isolation against an injection in one item steering the others, against cost)?
+- One call per item was built (isolation); the eval shows its cost per item. Batch only if that is too high.
 - Should an agent task (a coding agent with tools, in a sandbox) ever run the reviewed code, for example a script's tests? Not in this design: the reviewer reads, it never executes.
 - Does `basis: model` expire, for example after N upgrades without a human review?

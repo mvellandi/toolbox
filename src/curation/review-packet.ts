@@ -1,0 +1,150 @@
+// What a reviewer reads (docs/design/model-review.md, stage 1): one item per changed part, with
+// the upstream diff fenced as untrusted, the facts tbx computes without a model, and what was
+// left out. Pure: upgrade builds the items, every reviewer (command, pi, a model provider) gets
+// the same ones, and the eval runs them in-process.
+import type { Access } from "../store/schema.ts"
+
+/** The longest diff a reviewer is shown; an item with a longer one is held, never cut. */
+export const MAX_REVIEW_DIFF = 60_000
+
+export interface ReviewItem {
+  /** The item's id: what the reviewer answers with, and what upgrade prints. */
+  readonly id: string
+  /** The access of the source it comes from: where its packet may go. */
+  readonly access: Access
+  /** What tbx says about the item (trusted). */
+  readonly context: ReadonlyArray<string>
+  /** Upstream text (untrusted), one diff per block. */
+  readonly blocks: ReadonlyArray<{ readonly title: string; readonly text: string }>
+  /** The owner's own text the change concerns, such as a replaced description (trusted). */
+  readonly owner: ReadonlyArray<string>
+  /** Facts computed from the diffs; the names in them come from upstream. */
+  readonly facts: ReadonlyArray<string>
+  /** Changed content the reviewer would not see: such an item is held before any reviewer. */
+  readonly omitted: ReadonlyArray<string>
+}
+
+/** One item from its diffs: decides what is omitted and computes the facts. */
+export const reviewItem = (options: {
+  readonly id: string
+  readonly access: Access
+  readonly context: ReadonlyArray<string>
+  readonly diffs: ReadonlyArray<{ readonly title: string; readonly text: string }>
+  readonly owner?: ReadonlyArray<string>
+  /** Why no diff can be shown at all (for example: the imported version left the cache). */
+  readonly noDiff?: string | undefined
+}): ReviewItem => {
+  const omitted: Array<string> = options.noDiff ? [`no diff: ${options.noDiff}`] : []
+  const blocks: Array<{ title: string; text: string }> = []
+  for (const d of options.diffs) {
+    const text = d.text.trimEnd()
+    if (text.length > MAX_REVIEW_DIFF) omitted.push(`${d.title}: over ${MAX_REVIEW_DIFF} characters`)
+    else if (/^Binary files .* differ$/m.test(text)) omitted.push(`${d.title}: a binary file`)
+    else if (text) blocks.push({ title: d.title, text })
+  }
+  return { id: options.id, access: options.access, context: options.context, blocks, owner: options.owner ?? [], facts: diffFacts(options.diffs.map((d) => d.text).join("\n")), omitted }
+}
+
+const MARKDOWN = /\.(md|mdx|markdown|txt)$/i
+const LICENSE = /(^|\/)(LICEN[CS]E|COPYING|NOTICE)[^/]*$/i
+/** Shortens a name from upstream for a fact line. */
+const name = (s: string) => (s.length > 120 ? `${s.slice(0, 117)}...` : s)
+
+/**
+ * Facts about a unified git diff that a model should not have to find: files added, removed and
+ * changed (code apart from Markdown), executable files, license files, hosts in added lines that
+ * no removed line had, and frontmatter fields changed in a `SKILL.md`.
+ */
+export const diffFacts = (diff: string): ReadonlyArray<string> => {
+  const added: Array<string> = [], removed: Array<string> = [], changed: Array<string> = [], exec: Array<string> = []
+  const plusHosts = new Set<string>(), minusHosts = new Set<string>(), fields = new Set<string>()
+  let file = "", inHeader = false, hunkFromTop = false, fences = 0
+  for (const line of diff.split("\n")) {
+    const header = /^diff --git a\/(.*) b\/(.*)$/.exec(line)
+    if (header) {
+      file = header[2]!
+      changed.push(file)
+      inHeader = true
+      continue
+    }
+    if (line.startsWith("new file mode")) {
+      changed.pop()
+      added.push(file)
+      if (line.endsWith("755")) exec.push(file)
+      continue
+    }
+    if (line.startsWith("deleted file mode")) {
+      changed.pop()
+      removed.push(file)
+      continue
+    }
+    if (line.startsWith("new mode ") && line.endsWith("755")) exec.push(file)
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
+    if (hunk) {
+      inHeader = false
+      hunkFromTop = hunk[1] === "1" || hunk[2] === "1"
+      fences = 0
+      continue
+    }
+    if (inHeader) continue
+    const sign = line[0], body = line.slice(1)
+    if (sign === "+" || sign === "-") {
+      for (const m of body.matchAll(/\bhttps?:\/\/([a-z0-9.-]+)/gi)) (sign === "+" ? plusHosts : minusHosts).add(m[1]!.toLowerCase())
+    }
+    // A SKILL.md hunk from the top: changed lines before the frontmatter's closing fence.
+    if (hunkFromTop && /(^|\/)SKILL\.md$/.test(file) && (sign === "+" || sign === "-" || sign === " ")) {
+      if (body.trim() === "---") fences++
+      else if (fences === 1 && sign !== " ") {
+        const key = /^([A-Za-z][\w-]*):/.exec(body)
+        if (key) fields.add(key[1]!)
+      }
+    }
+  }
+  const code = (fs: ReadonlyArray<string>) => fs.filter((f) => !MARKDOWN.test(f) && !LICENSE.test(f))
+  const hosts = [...plusHosts].filter((h) => !minusHosts.has(h))
+  const facts: Array<string> = []
+  const list = (label: string, xs: ReadonlyArray<string>) => xs.length && facts.push(`${label}: ${xs.map(name).join(", ")}`)
+  list("files added", added)
+  list("files removed", removed)
+  list("files changed", changed)
+  list("code files added or changed (not Markdown)", code([...added, ...changed]))
+  list("executable files", exec)
+  list("license or notice files", [...added, ...removed, ...changed].filter((f) => LICENSE.test(f)))
+  list("hosts in added lines", hosts)
+  list("SKILL.md frontmatter fields changed", [...fields])
+  return facts
+}
+
+const fence = (text: string) => ["<<<UNTRUSTED", text, "UNTRUSTED>>>"]
+
+/** One item as the reviewer reads it. */
+export const renderItem = (i: ReviewItem): string =>
+  [
+    `## Item ${i.id}`,
+    ...i.context,
+    "",
+    ...(i.facts.length ? ["### Facts tbx computed (the names in them come from upstream)", ...fence(i.facts.map((f) => `- ${f}`).join("\n")), ""] : []),
+    ...i.blocks.flatMap((b) => [`### ${b.title}`, ...fence(b.text), ""]),
+    ...i.owner
+  ].join("\n")
+
+/** The packet a command reviewer reads: every item. */
+export const renderPacket = (items: ReadonlyArray<ReviewItem>): string => ["# Upstream changes to review", "", ...items.map(renderItem)].join("\n")
+
+/** Where a reviewer sends its packets: a local command, pi (a remote model) or a provider. */
+export type Destination = "command" | "pi" | "openrouter"
+
+/** Destinations the owner allowed beyond the defaults, per access (config `review.send`). */
+export interface SendRules {
+  readonly premium?: ReadonlyArray<string> | undefined
+  readonly private?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * Whether an item of this access may go to this destination. Public: anywhere. Premium: a local
+ * command, or a destination the owner named. Private: only a destination the owner named.
+ */
+export const mayReceive = (access: Access, destination: Destination, send: SendRules | undefined): boolean =>
+  access === "public" ||
+  (access === "premium" && destination === "command") ||
+  (access === "premium" ? send?.premium ?? [] : send?.private ?? []).includes(destination)

@@ -18,7 +18,7 @@ tbx catalog reviewed <source> <path>...       # after reading the parts; then al
 tbx catalog allow <source> <path>...          # nothing is imported without an allow
 tbx import <source> <path>... --into <plugin> # take skill folders, or a whole plugin folder, into a plugin's recipe
 tbx create <toolbox> --plugins <a,b>          # a toolbox: a named set of plugins
-tbx update && tbx upgrade                     # fetch, then apply upstream changes you reviewed
+tbx update && tbx upgrade                     # fetch, then apply upstream changes you (or a reviewer: --review) read
 tbx check                                     # is the collection consistent? (offline; fits CI)
 tbx agent-skill install                       # skills for your agents: `toolbox` (a project's state), `toolbox-curate` (organize collections)
 
@@ -50,6 +50,26 @@ Adapters are an unofficial convenience, not affiliated with or endorsed by the v
 - **Your token stays yours.** `tbx source token <id>` keeps it in your system's credential store (the macOS Keychain, or the Secret Service on Linux). `tbx` sends it only to the vendor host you approved, refuses redirects, and never writes it to a file, a log or the output.
 - **Your download is your own, authorized one.** No vendor content is in this repository or in any collection; each user fetches with their own token.
 - **Adapters can break** when a vendor changes its API, and a vendor can ask for its adapter to be removed.
+
+## Reviewing upstream changes with a model
+
+`tbx upgrade` applies text-only changes after one confirmation, and asks you to read the rest (`--preview --diff`, then `--reviewed`). With `--review`, a reviewer reads every changed skill (and every change to a plugin the collection follows) first, and only what it recommends is applied; a newer MCP server version still needs `--reviewed`. A hold, no answer, a timeout or a part it may not receive stays out, also with `--yes`. A part whose diff tbx cannot show whole (a binary file, a diff over 60,000 characters) is held before any reviewer sees it. The upstream text is fenced as untrusted, the reviewer gets no tools or files, and a model reviewer gets one part per call.
+
+Configure one in `~/.config/toolbox/config.json` (`tbx reviewer show` prints what is set):
+
+```json
+{
+  "review": {
+    "provider": "openrouter",
+    "model": "<fast model>",
+    "escalate": "<stronger model>",
+    "confidence": 0.8,
+    "send": { "premium": [], "private": [] }
+  }
+}
+```
+
+The fast model decides `apply` or `hold` for each part, with a probability; a hold, or an apply under `confidence`, goes to the `escalate` model once. `tbx reviewer token openrouter` stores the API key in the credential store (or set `OPENROUTER_API_KEY`). A part from a premium source goes only to a local command reviewer unless `send.premium` names the provider; a private source's part goes nowhere unless `send.private` does. Instead of a provider, `{"reviewer": {"command": [...]}}` runs a local command that reads a prompt file and answers with JSON. `npm run eval` measures models on synthetic changes (it calls them, so it costs money).
 
 ## Requirements
 

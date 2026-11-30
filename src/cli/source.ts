@@ -14,7 +14,7 @@ import { collectionRoot, Store } from "../store/store.ts"
 import { store, withCollection } from "./shared.ts"
 
 const refuse = (reason: string) => new EditRefused({ reason })
-const secretPlace = process.platform === "darwin" ? "the Keychain" : "the Secret Service"
+export const secretPlace = process.platform === "darwin" ? "the Keychain" : "the Secret Service"
 
 const list = Command.make(
   "list",
@@ -34,7 +34,7 @@ const list = Command.make(
 ).pipe(Command.withDescription("The sources, with token state for paid ones"))
 
 /** One line without echo from a terminal, or the whole of standard input from a pipe. */
-const readSecretLine = (prompt: string) =>
+export const readSecretLine = (prompt: string) =>
   Effect.sync(() => {
     if (!process.stdin.isTTY) return fs.readFileSync(0, "utf8")
     process.stdout.write(prompt)

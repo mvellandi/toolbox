@@ -36,7 +36,7 @@ description: Organize the user's tbx collections (sources, recipes, plugins and 
 | Reword a skill's description or summary | set it under `descriptions` or `summaries` in the recipe, then `tbx adapt <plugin>` |
 | New toolbox | `tbx create <toolbox> --plugins a,b --description "..."` |
 | Change a toolbox | `tbx add-plugin` / `tbx remove-plugin <toolbox> <plugin>`; its description is edited in `toolboxes/<name>.json` |
-| Upstream changes | `tbx update` (fetch, report), `tbx outdated --json`, then `tbx upgrade --preview`; apply with `tbx upgrade --yes` after the user approved (it commits; `--no-commit` leaves the changes). An applied upgrade moves the part's approval without a review ("Approved without reading" in `tbx outdated`); a part new upstream waits for `tbx catalog allow` |
+| Upstream changes | `tbx update` (fetch, report), `tbx outdated --json`, then `tbx upgrade --preview`; apply with `tbx upgrade --yes` after the user approved (it commits; `--no-commit` leaves the changes). With `--review` the configured reviewer (`tbx reviewer show`) reads every changed part and only what it recommends is applied; show the user its verdicts before `--yes`. An applied upgrade moves the part's approval without a review ("Approved without reading" in `tbx outdated`); a part new upstream waits for `tbx catalog allow` |
 | MCP servers | `tbx mcp list`, `tbx mcp add` |
 
 Each command's details are in `tbx <command> --help`. Read it before a command you have not run in this session.
