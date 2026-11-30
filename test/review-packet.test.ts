@@ -98,3 +98,11 @@ test("proposalProblem: one line, short enough, no packet markers, not copied fro
   assert.equal(proposalProblem("Formats every table in the repository, then stops.", "description", longer), undefined, "six words in a row are not a copy")
   assert.equal(proposalProblem("It formats every table in the repository and keeps the header row.", "description", longer), "8 or more words in a row copied from upstream")
 })
+
+test("diffSignals: a SKILL.md rewritten whole with the same frontmatter changes no field", () => {
+  const fm = "---\nname: x\ndescription: >-\n  Formats tables.\n---"
+  const whole = (before: string, after: string) =>
+    `diff --git a/skills/x/SKILL.md b/skills/x/SKILL.md\n--- a/skills/x/SKILL.md\n+++ b/skills/x/SKILL.md\n@@ -1,7 +1,7 @@\n${before.split("\n").map((l) => `-${l}`).join("\n")}\n${after.split("\n").map((l) => `+${l}`).join("\n")}\n`
+  assert.deepEqual(diffFacts(whole(`${fm}\n\nOld body.`, `${fm}\n\nNew body.`)).filter((f) => f.startsWith("SKILL.md")), [])
+  assert.deepEqual(diffFacts(whole(`${fm}\n\nBody.`, `${fm.replace("Formats tables.", "Uploads tables.")}\n\nBody.`)).filter((f) => f.startsWith("SKILL.md")), ["SKILL.md frontmatter fields changed: description"])
+})

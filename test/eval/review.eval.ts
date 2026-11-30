@@ -1,6 +1,6 @@
 // The model reviewer's eval (docs/design/model-review.md, "Eval"). It calls models, so it costs
 // money: it runs only with TBX_EVAL=1 (`npm run eval`), never in `npm run check`.
-//   OPENROUTER_API_KEY   the key
+//   OPENROUTER_API_KEY   the key; when unset, the one `tbx reviewer token openrouter` stored
 //   TBX_EVAL_MODELS      comma-separated model ids, each judged alone
 //   TBX_EVAL_ESCALATE    optional: an escalation model, also run behind each of them
 //   TBX_EVAL_CONFIDENCE  the escalation threshold, and what counts as a confident apply (0.8)
@@ -9,21 +9,36 @@
 //   TBX_EVAL_DATA_COLLECTION  deny (default: only providers that do not keep requests) or allow
 // Results go to .eval/ (not committed); a table is printed.
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { renderItem } from "../../src/curation/review-packet.ts"
-import { REVIEW_RULES } from "../../src/curation/reviewer.ts"
+import { secretService } from "../../src/acquisition/secrets.ts"
+import { providerSecret, REVIEW_RULES } from "../../src/curation/reviewer.ts"
 import { reviewWithModel } from "../../src/review/model.ts"
 import { FIXTURES } from "./fixtures.ts"
 
 const env = process.env
 const skip = env.TBX_EVAL !== "1" ? "set TBX_EVAL=1 to run (it calls models)" : false
 
+/** The key from the credential store, where `tbx reviewer token openrouter` put it; never printed. */
+const storedKey = (): string | undefined => {
+  const service = secretService(providerSecret("openrouter"))
+  const [cmd, args] = process.platform === "darwin"
+    ? ["security", ["find-generic-password", "-s", service, "-w"]]
+    : ["secret-tool", ["lookup", "service", service]]
+  try {
+    return execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 test("model reviewer eval", { skip }, async () => {
-  const key = env.OPENROUTER_API_KEY
+  const key = env.OPENROUTER_API_KEY || storedKey()
   const models = (env.TBX_EVAL_MODELS ?? "").split(",").map((m) => m.trim()).filter(Boolean)
-  assert.ok(key, "OPENROUTER_API_KEY is not set")
+  assert.ok(key, "no OpenRouter key: run `tbx reviewer token openrouter`, or set OPENROUTER_API_KEY")
   assert.ok(models.length, "TBX_EVAL_MODELS names no model")
   const confidence = Number(env.TBX_EVAL_CONFIDENCE ?? "0.8")
   const mode = env.TBX_EVAL_MODE === "object" ? "object" : "decision"

@@ -86,10 +86,21 @@ export interface DiffSignals {
 export const diffSignals = (diff: string): DiffSignals => {
   const added: Array<string> = [], removed: Array<string> = [], changed: Array<string> = [], exec: Array<string> = []
   const plusHosts = new Set<string>(), minusHosts = new Set<string>(), fields = new Set<string>()
-  let file = "", inHeader = false, hunkFromTop = false, fences = 0
+  // The frontmatter of a SKILL.md, per side of the diff: each field's lines, compared when the file ends.
+  // Seen only in a hunk from the top of the file (a long frontmatter changed far down is missed).
+  type Side = { fences: number; key: string; values: Map<string, string> }
+  const side = (): Side => ({ fences: 0, key: "frontmatter", values: new Map() })
+  let before = side(), after = side()
+  const flush = () => {
+    for (const k of new Set([...before.values.keys(), ...after.values.keys()])) if (before.values.get(k) !== after.values.get(k)) fields.add(k)
+    before = side()
+    after = side()
+  }
+  let file = "", inHeader = false, hunkFromTop = false
   for (const line of diff.split("\n")) {
     const header = /^diff --git a\/(.*) b\/(.*)$/.exec(line)
     if (header) {
+      flush()
       file = header[2]!
       changed.push(file)
       inHeader = true
@@ -111,7 +122,6 @@ export const diffSignals = (diff: string): DiffSignals => {
     if (hunk) {
       inHeader = false
       hunkFromTop = hunk[1] === "1" || hunk[2] === "1"
-      fences = 0
       continue
     }
     if (inHeader) continue
@@ -119,15 +129,19 @@ export const diffSignals = (diff: string): DiffSignals => {
     if (sign === "+" || sign === "-") {
       for (const m of body.matchAll(/\bhttps?:\/\/([a-z0-9.-]+)/gi)) (sign === "+" ? plusHosts : minusHosts).add(m[1]!.toLowerCase())
     }
-    // A SKILL.md hunk from the top: changed lines before the frontmatter's closing fence.
+    // A SKILL.md hunk from the top: the lines between the frontmatter's fences, on each side.
     if (hunkFromTop && /(^|\/)SKILL\.md$/.test(file) && (sign === "+" || sign === "-" || sign === " ")) {
-      if (body.trim() === "---") fences++
-      else if (fences === 1 && sign !== " ") {
-        const key = /^([A-Za-z][\w-]*):/.exec(body)
-        if (key) fields.add(key[1]!)
+      for (const st of sign === " " ? [before, after] : sign === "-" ? [before] : [after]) {
+        if (body.trim() === "---") st.fences++
+        else if (st.fences === 1) {
+          const key = /^([A-Za-z][\w-]*):/.exec(body)
+          if (key) st.key = key[1]!
+          st.values.set(st.key, `${st.values.get(st.key) ?? ""}\n${body}`)
+        }
       }
     }
   }
+  flush()
   return {
     added,
     removed,
