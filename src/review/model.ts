@@ -9,6 +9,8 @@
 // - then an explanation from the model that decided, decoded through a schema: summary, risks,
 //   reason, proposed description.
 // In the "object" mode one structured call replaces both (for providers without decisions).
+// With `handOff`, the escalation happens outside (pi, in src/curation/reviewer.ts): an item that
+// would escalate is returned undecided, with the first decision, and is not explained here.
 // No tools, no files: the model reads the item and answers. Providers that keep or train on
 // requests are refused unless the owner allows them (`dataCollection`).
 import { OpenRouterClient, OpenRouterDecisionModel, OpenRouterLanguageModel } from "@effect/ai-openrouter"
@@ -32,6 +34,8 @@ export interface ModelReviewRequest {
   readonly rules: string
   /** `escalate`: the escalation model decides whatever the first one says. */
   readonly items: ReadonlyArray<{ readonly id: string; readonly text: string; readonly escalate?: boolean | undefined }>
+  /** Return the items that would escalate instead of escalating them (`escalate` is then unused). */
+  readonly handOff?: boolean | undefined
 }
 
 export interface ModelDecision {
@@ -65,6 +69,8 @@ export interface ModelReviewResult {
   readonly verdicts: ReadonlyArray<ModelVerdict>
   /** Items without a verdict, with the kind of failure (never text the model got or gave). */
   readonly failures: ReadonlyArray<{ readonly id: string; readonly kind: string }>
+  /** With `handOff`: the items that would escalate, and the first model's decision on each. */
+  readonly handedOff: ReadonlyArray<{ readonly id: string; readonly first: ModelDecision }>
   readonly usage: ModelUsage
 }
 
@@ -152,11 +158,13 @@ export const reviewWithModel = (req: ModelReviewRequest): Promise<ModelReviewRes
       if (req.mode === "object") {
         const first = yield* structured(req.model, item.text, ObjectAnswer)
         const firstDecision: ModelDecision = { model: req.model, recommendation: first.recommendation }
+        if (req.handOff && doubtful(firstDecision, item.escalate)) return { handOff: firstDecision }
         if (!req.escalate || !doubtful(firstDecision, item.escalate)) return { id: item.id, ...first, ...firstDecision } satisfies ModelVerdict
         const second = yield* structured(req.escalate, item.text, ObjectAnswer)
         return { id: item.id, ...second, model: req.escalate, first: firstDecision } satisfies ModelVerdict
       }
       const first = yield* decide(req.model, item.text)
+      if (req.handOff && doubtful(first, item.escalate)) return { handOff: first }
       const final = req.escalate && doubtful(first, item.escalate) ? yield* decide(req.escalate, item.text) : undefined
       const decided = final ?? first
       // The explanation comes from the model that decided, so its reasons match the verdict.
@@ -166,7 +174,13 @@ export const reviewWithModel = (req: ModelReviewRequest): Promise<ModelReviewRes
 
     const results = yield* Effect.forEach(req.items, (item) => Effect.result(one(item)), { concurrency: req.concurrency ?? 4 })
     const verdicts: Array<ModelVerdict> = [], failures: Array<{ id: string; kind: string }> = []
-    results.forEach((r, n) => (Result.isSuccess(r) ? verdicts.push(r.success) : failures.push({ id: req.items[n]!.id, kind: kindOf(r.failure) })))
-    return { verdicts, failures, usage: yield* Ref.get(usage) }
+    const handedOff: Array<{ id: string; first: ModelDecision }> = []
+    results.forEach((r, n) => {
+      const id = req.items[n]!.id
+      if (Result.isFailure(r)) failures.push({ id, kind: kindOf(r.failure) })
+      else if ("handOff" in r.success) handedOff.push({ id, first: r.success.handOff })
+      else verdicts.push(r.success)
+    })
+    return { verdicts, failures, handedOff, usage: yield* Ref.get(usage) }
   }).pipe(Effect.provide(client), Effect.runPromise)
 }

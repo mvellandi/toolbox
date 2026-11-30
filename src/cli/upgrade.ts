@@ -286,7 +286,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         const u = outcome.usage
         if (u) {
           const cost = u.costReported ? `, $${u.cost.toFixed(4)}${u.costReported < u.calls ? ` (reported for ${u.costReported} of ${u.calls} calls)` : ""}` : ", cost not reported"
-          yield* Console.log(`\nModel calls: ${u.calls}, ${u.inputTokens} tokens in, ${u.outputTokens} out${cost}.`)
+          const pi = outcome.piCalls ? `; pi: ${outcome.piCalls} call(s)` : ""
+          yield* Console.log(`\nModel calls: ${u.calls}, ${u.inputTokens} tokens in, ${u.outputTokens} out${cost}${pi}.`)
         }
       }
     }

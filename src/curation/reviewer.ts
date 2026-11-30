@@ -2,12 +2,15 @@
 // reviewer only judges, and only recommends (docs/design/model-review.md). Three kinds, chosen in
 // $XDG_CONFIG_HOME/toolbox/config.json:
 // - {"review": {"provider": "openrouter", "model": ..., "escalate": ..., "confidence": ...}}: a
-//   model through Effect's AI modules, in the separate bundle dist/tbx-review.mjs;
+//   model through Effect's AI modules, in the separate bundle dist/tbx-review.mjs. `escalate` is
+//   another OpenRouter model, or {"pi": {"model": ..., "thinking": ...}}: pi decides what the
+//   first model holds, doubts or must escalate, one item per call (a subscription pi signs in to
+//   costs no API money);
 // - {"reviewer": {"command": [...]}}: a local command that reads a prompt file;
 // - {"reviewer": {"model": ..., "thinking": ...}}: pi with every tool, session, MCP server, skill
 //   and context file turned off.
-// Each gets only the items it may receive (`review.send`: premium and private sources go only
-// where the owner allowed), runs with no tools and no project files, and a failed, slow or
+// Each gets only the items every reviewer in its chain may receive (`review.send`: premium and
+// private sources go only where the owner allowed), runs with no tools and no project files, and a failed, slow or
 // unreadable answer holds the item. Nothing it got or gave is printed in an error.
 import { Config, Context, Duration, Effect, FileSystem, Layer, Option, Path, Schema, Stream } from "effect"
 import { CliError } from "effect/cli"
@@ -23,7 +26,7 @@ For each item decide whether the collection should take the change now ("apply")
 For an item whose upstream description changed and that shows the collection's current replacement, propose a new description in the style of the current one (the job first, one or two sentences, at most about 300 characters, keep any neighbouring skill it names), or null when the current one still fits; the same for the one-line short. Otherwise both are null.
 Some items are new: a skill or folder added upstream to a plugin the collection follows (review all of its files), or a changed description of such a plugin.`
 
-const COMMAND_ANSWER = `Answer with one JSON object and nothing else, with each item's id exactly as its "## Item" heading gives it: {"items":[{"id":"<the item id>","summary":"<what changed, plain words, at most three sentences>","risks":["<risk>"],"recommendation":"apply or hold","reason":"<one sentence>","description":null,"short":null}]}`
+export const COMMAND_ANSWER = `Answer with one JSON object and nothing else, with each item's id exactly as its "## Item" heading gives it: {"items":[{"id":"<the item id>","summary":"<what changed, plain words, at most three sentences>","risks":["<risk>"],"recommendation":"apply or hold","reason":"<one sentence>","description":null,"short":null}]}`
 
 /** A command reviewer's answer for one item. */
 export const Verdict = Schema.Struct({
@@ -61,6 +64,8 @@ export interface ReviewOutcome {
   readonly problem?: string | undefined
   /** Calls, tokens and cost of a model reviewer's run. */
   readonly usage?: ModelUsage | undefined
+  /** Calls to pi as the escalation reviewer. */
+  readonly piCalls?: number | undefined
 }
 
 const ReviewerConfig = Schema.Struct({
@@ -69,10 +74,15 @@ const ReviewerConfig = Schema.Struct({
   thinking: Schema.optionalKey(Schema.String),
   timeoutSeconds: Schema.optionalKey(Schema.Number)
 })
+const PiTier = Schema.Struct({
+  model: Schema.String,
+  thinking: Schema.optionalKey(Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"])),
+  timeoutSeconds: Schema.optionalKey(Schema.Number)
+})
 const ModelConfig = Schema.Struct({
   provider: Schema.optionalKey(Schema.Literal("openrouter")),
   model: Schema.optionalKey(Schema.String),
-  escalate: Schema.optionalKey(Schema.String),
+  escalate: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ pi: PiTier })])),
   confidence: Schema.optionalKey(Schema.Number),
   mode: Schema.optionalKey(Schema.Literals(["decision", "object"])),
   apiUrl: Schema.optionalKey(Schema.String),
@@ -92,9 +102,27 @@ export class ReviewerMissing extends Schema.TaggedError<ReviewerMissing>()("Revi
 /** The secret service name of a provider's API key (`tbx reviewer token <provider>`). */
 export const providerSecret = (provider: string) => `reviewer-${provider}`
 
+type CommandSetup = { readonly kind: "command"; readonly label: string; readonly destination: Destination; readonly destinations: ReadonlyArray<Destination>; readonly argv: ReadonlyArray<string>; readonly timeoutMs: number; readonly send: SendRules | undefined }
 type Setup =
-  | { readonly kind: "command"; readonly label: string; readonly destination: Destination; readonly argv: ReadonlyArray<string>; readonly timeoutMs: number; readonly send: SendRules | undefined }
-  | { readonly kind: "model"; readonly label: string; readonly destination: Destination; readonly config: typeof ModelConfig.Type & { readonly model: string }; readonly send: SendRules | undefined }
+  | CommandSetup
+  | {
+    readonly kind: "model"
+    readonly label: string
+    /** The first reviewer, and every one an item may reach. */
+    readonly destination: Destination
+    readonly destinations: ReadonlyArray<Destination>
+    readonly config: typeof ModelConfig.Type & { readonly model: string }
+    /** pi as the escalation reviewer. */
+    readonly pi: CommandSetup | undefined
+    readonly send: SendRules | undefined
+  }
+
+/** pi with nothing but the review rules: no tools, session, MCP, skills, extensions or context files. */
+export const piArgv = (model: string, thinking: string): ReadonlyArray<string> =>
+  ["pi", "-p", "--model", model, "--thinking", thinking, "--no-tools", "--no-session", "--no-mcp", "--no-skills", "--no-extensions", "--no-context-files", "--no-prompt-templates", "--offline", "--system-prompt", REVIEW_RULES]
+
+const piSetup = (model: string, thinking: string, timeoutSeconds: number, send: SendRules | undefined): CommandSetup =>
+  ({ kind: "command", label: `pi, ${model}, thinking ${thinking}`, destination: "pi", destinations: ["pi"], argv: piArgv(model, thinking), timeoutMs: timeoutSeconds * 1000, send })
 
 /** The configured reviewer. */
 export const reviewerSetup = Effect.fnUntraced(function*(file: string) {
@@ -111,23 +139,16 @@ export const reviewerSetup = Effect.fnUntraced(function*(file: string) {
     if (!model) return yield* new ReviewerMissing({ file, reason: `${file}: "review" names a provider but no "model"` })
     const confidence = cfg.review.confidence ?? 0.8
     if (!(confidence >= 0 && confidence <= 1)) return yield* new ReviewerMissing({ file, reason: `${file}: "review.confidence" is a probability, from 0 to 1` })
-    const label = `${cfg.review.provider}, ${model}${cfg.review.escalate ? `, escalating to ${cfg.review.escalate} under ${confidence}` : ""}`
-    return { kind: "model", label, destination: cfg.review.provider, config: { ...cfg.review, model, confidence }, send } satisfies Setup
+    const esc = cfg.review.escalate
+    const pi = typeof esc === "object" ? piSetup(esc.pi.model, esc.pi.thinking ?? "medium", esc.pi.timeoutSeconds ?? 600, send) : undefined
+    const label = `${cfg.review.provider}, ${model}${esc ? `, escalating to ${pi ? pi.label : esc} under ${confidence}` : ""}`
+    const destinations: ReadonlyArray<Destination> = pi ? [cfg.review.provider, "pi"] : [cfg.review.provider]
+    return { kind: "model", label, destination: cfg.review.provider, destinations, config: { ...cfg.review, model, confidence }, pi, send } satisfies Setup
   }
   const r = cfg.reviewer
   const timeoutMs = (r?.timeoutSeconds ?? 20 * 60) * 1000
-  if (r?.command?.length) return { kind: "command", label: r.command.join(" "), destination: "command", argv: r.command, timeoutMs, send } satisfies Setup
-  if (r?.model) {
-    const thinking = r.thinking ?? "medium"
-    return {
-      kind: "command",
-      label: `pi, ${r.model}, thinking ${thinking}`,
-      destination: "pi",
-      argv: ["pi", "-p", "--model", r.model, "--thinking", thinking, "--no-tools", "--no-session", "--no-mcp", "--no-skills", "--no-extensions", "--no-context-files", "--no-prompt-templates", "--offline", "--append-system-prompt", REVIEW_RULES],
-      timeoutMs,
-      send
-    } satisfies Setup
-  }
+  if (r?.command?.length) return { kind: "command", label: r.command.join(" "), destination: "command", destinations: ["command"], argv: r.command, timeoutMs, send } satisfies Setup
+  if (r?.model) return piSetup(r.model, r.thinking ?? "medium", timeoutMs / 1000, send)
   return yield* new ReviewerMissing({ file })
 })
 
@@ -160,7 +181,7 @@ export class Reviewer extends Context.Service<Reviewer, {
       const file = yield* configFile
       const envKey = yield* Config.option(Config.String("OPENROUTER_API_KEY"))
 
-      const runCommand = (setup: Extract<Setup, { kind: "command" }>, items: ReadonlyArray<ReviewItem>) =>
+      const runCommand = (setup: CommandSetup, items: ReadonlyArray<ReviewItem>) =>
         Effect.gen(function*() {
           // An empty folder as working directory: no project files reach the reviewer.
           const dir = yield* fs.makeTempDirectoryScoped({ prefix: "tbx-review-" })
@@ -191,7 +212,8 @@ export class Reviewer extends Context.Service<Reviewer, {
             apiUrl: setup.config.apiUrl,
             dataCollection: setup.config.dataCollection ?? "deny",
             model: setup.config.model,
-            escalate: setup.config.escalate,
+            escalate: typeof setup.config.escalate === "string" ? setup.config.escalate : undefined,
+            handOff: setup.pi !== undefined,
             confidence: setup.config.confidence ?? 0.8,
             mode: setup.config.mode ?? "decision",
             timeoutMs: (setup.config.timeoutSeconds ?? 120) * 1000,
@@ -204,11 +226,27 @@ export class Reviewer extends Context.Service<Reviewer, {
             return mod.reviewWithModel(request)
           }).pipe(Effect.option)
           if (Option.isNone(result)) return { problem: "the model reviewer could not run (dist/tbx-review.mjs missing or failing)" }
-          return {
-            verdicts: result.value.verdicts.map((v): ItemVerdict => ({ ...v })),
-            failures: result.value.failures,
-            usage: result.value.usage
+          const verdicts: Array<ItemVerdict> = result.value.verdicts.map((v) => ({ ...v }))
+          const failures = [...result.value.failures]
+          let piCalls = 0
+          // pi decides what the first model handed off, and what it failed on: one item per call.
+          const pi = setup.pi
+          if (pi) {
+            const firsts = new Map<string, ModelDecision | undefined>([
+              ...result.value.handedOff.map((h) => [h.id, h.first] as const),
+              ...failures.map((f) => [f.id, undefined] as const)
+            ])
+            failures.length = 0
+            const escalated = yield* Effect.forEach(items.filter((i) => firsts.has(i.id)), (i) =>
+              runCommand(pi, [i]).pipe(Effect.map((r) => ({ item: i, r }))), { concurrency: 2 })
+            for (const { item, r } of escalated) {
+              piCalls++
+              const v = "verdicts" in r ? r.verdicts.find((x) => x.id === item.id) : undefined
+              if (v) verdicts.push({ ...v, model: pi.label, first: firsts.get(item.id) })
+              else failures.push({ id: item.id, kind: "problem" in r ? `pi: ${r.problem}` : "pi: no verdict" })
+            }
           }
+          return { verdicts, failures, usage: result.value.usage, piCalls }
         })
 
       const review = (items: ReadonlyArray<ReviewItem>) =>
@@ -217,15 +255,16 @@ export class Reviewer extends Context.Service<Reviewer, {
           const held = new Map<string, string>()
           const sent: Array<ReviewItem> = []
           for (const i of items) {
-            if (mayReceive(i.access, setup.destination, setup.send)) sent.push(i)
-            else held.set(i.id, `a ${i.access} source: not sent to ${setup.destination} (the owner can allow it under "review.send.${i.access}")`)
+            const refused = setup.destinations.filter((d) => !mayReceive(i.access, d, setup.send))
+            if (!refused.length) sent.push(i)
+            else held.set(i.id, `a ${i.access} source: not sent to ${refused.join(" or ")} (the owner can allow it under "review.send.${i.access}")`)
           }
           if (!sent.length) return { label: setup.label, verdicts: new Map(), held } satisfies ReviewOutcome
-          const r: { problem?: string; verdicts?: ReadonlyArray<ItemVerdict>; failures?: ReadonlyArray<{ id: string; kind: string }>; usage?: ModelUsage } = setup.kind === "model" ? yield* runModel(setup, sent) : yield* runCommand(setup, sent)
+          const r: { problem?: string; verdicts?: ReadonlyArray<ItemVerdict>; failures?: ReadonlyArray<{ id: string; kind: string }>; usage?: ModelUsage; piCalls?: number } = setup.kind === "model" ? yield* runModel(setup, sent) : yield* runCommand(setup, sent)
           const verdicts = new Map((r.verdicts ?? []).filter((v) => sent.some((i) => i.id === v.id)).map((v) => [v.id, v]))
           for (const f of r.failures ?? []) held.set(f.id, f.kind)
           for (const i of sent) if (!verdicts.has(i.id) && !held.has(i.id)) held.set(i.id, r.problem ? "the reviewer failed" : "no verdict")
-          return { label: setup.label, verdicts, held, problem: r.problem, usage: r.usage } satisfies ReviewOutcome
+          return { label: setup.label, verdicts, held, problem: r.problem, usage: r.usage, piCalls: r.piCalls } satisfies ReviewOutcome
         })
       return Reviewer.of({ review })
     })

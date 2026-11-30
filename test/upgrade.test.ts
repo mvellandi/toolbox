@@ -253,3 +253,49 @@ test("upgrade --review with a model provider: a decision per item, escalation wh
     server.kill()
   }
 })
+
+test("upgrade --review with pi as the escalation reviewer: OpenRouter decides first, pi decides what it hands off, one item per call, no tools", async () => {
+  const { root, up, env, ok } = setup()
+  // tdd: a script, which must escalate; pi holds it. helper: Markdown the fast model applies alone.
+  write(up, { "skills/tdd/new.sh": "echo PI-HOLD\n" })
+  git(up, ["add", "-A"])
+  git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "v3"])
+  const piLog = path.join(root, "pi.jsonl")
+  fs.writeFileSync(path.join(root, "bin", "pi"), `#!/usr/bin/env node
+const fs = require("node:fs")
+const file = process.argv.find((a) => a.startsWith("@")).slice(1)
+const packet = fs.readFileSync(file, "utf8")
+fs.appendFileSync(${JSON.stringify(piLog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: fs.readdirSync(process.cwd()), packet }) + "\\n")
+const ids = [...packet.matchAll(/^## Item (.+)$/gm)].map((m) => m[1])
+console.log(JSON.stringify({ items: ids.map((id) => ({ id, recommendation: packet.includes("PI-HOLD") ? "hold" : "apply", reason: "Read by pi.", risks: [] })) }))
+`, { mode: 0o755 })
+  const log = path.join(root, "requests.jsonl")
+  const server = spawn(process.execPath, [FAKE_OPENROUTER, log])
+  try {
+    const port = await new Promise<string>((resolve) => server.stdout.once("data", (d) => resolve(String(d).trim())))
+    write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { review: { provider: "openrouter", model: "test/fast", escalate: { pi: { model: "test/pi", thinking: "high" } }, apiUrl: `http://127.0.0.1:${port}/api/v1` } } })
+    const shown = tbx(["reviewer", "show"], env).stdout
+    assert.match(shown, /Reviewer: openrouter, test\/fast, escalating to pi, test\/pi, thinking high under 0\.8/)
+    assert.match(shown, /public sources: sent to openrouter, then pi\n {2}premium sources: held, not sent/)
+
+    const out = ok(["upgrade", "--review", "--yes", "p1", "p2"], { OPENROUTER_API_KEY: "test-key" })
+    assert.match(out, /p1\/skills\/tdd: HOLD: Read by pi\.\n {2}decided by pi, test\/pi, thinking high \(hold\); first test\/fast \(apply, p\(apply\) 0\.97\); escalated: code changed/)
+    assert.match(out, /p2\/skills\/helper: APPLY: Checked by test\/fast\.\n {2}A small change\.\n {2}decided by test\/fast \(apply, p\(apply\) 0\.97\)/)
+    assert.match(out, /Model calls: 3, [^\n]*; pi: 1 call\(s\)\./)
+    assert.match(out, /p2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+    assert.doesNotMatch(out, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+
+    const calls = fs.readFileSync(piLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { argv: Array<string>; cwd: Array<string>; packet: string })
+    assert.equal(calls.length, 1, "pi got only the handed-off item")
+    const [call] = calls
+    for (const flag of ["--no-tools", "--no-session", "--no-mcp", "--no-skills", "--no-extensions", "--no-context-files", "--no-prompt-templates", "--system-prompt"]) assert.ok(call!.argv.includes(flag), flag)
+    assert.deepEqual(call!.argv.slice(call!.argv.indexOf("--model"), call!.argv.indexOf("--model") + 4), ["--model", "test/pi", "--thinking", "high"])
+    assert.deepEqual(call!.cwd, ["review.md"])
+    assert.match(call!.packet, /^# Upstream changes to review\n\n## Item p1\/skills\/tdd\n/)
+    assert.doesNotMatch(call!.packet, /p2\/skills\/helper/, "one item per call")
+    const chats = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { url: string; body: { model: string } }).filter((r) => r.url.endsWith("/chat/completions"))
+    assert.deepEqual(chats.map((r) => r.body.model), ["test/fast"], "only the item the fast model kept is explained by it")
+  } finally {
+    server.kill()
+  }
+})

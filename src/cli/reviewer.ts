@@ -19,7 +19,8 @@ const show = Command.make(
     const setup = yield* reviewerSetup(file)
     yield* Console.log(`Reviewer: ${setup.label} (settings in ${file})`)
     for (const access of ["public", "premium", "private"] as const) {
-      yield* Console.log(`  ${access} sources: ${mayReceive(access, setup.destination, setup.send) ? `sent to ${setup.destination}` : "held, not sent"}`)
+      const ok = setup.destinations.every((d) => mayReceive(access, d, setup.send))
+      yield* Console.log(`  ${access} sources: ${ok ? `sent to ${setup.destinations.join(", then ")}` : "held, not sent"}`)
     }
     if (setup.kind === "model") {
       const env = Option.isSome(yield* Config.option(Config.String("OPENROUTER_API_KEY")))
