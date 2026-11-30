@@ -7,18 +7,19 @@
 //   TBX_EVAL_ESCALATE    optional: an escalation reviewer (an OpenRouter id or pi:<model>@<thinking>),
 //                        also run behind each OpenRouter model of TBX_EVAL_MODELS
 //   TBX_EVAL_CONFIDENCE  the escalation threshold, and what counts as a confident apply (0.8)
-//   TBX_EVAL_MODE        decision (default) or object
+//   TBX_EVAL_MODE        object (default) or decision (OpenRouter's decisions endpoint, alpha: few models)
 //   TBX_EVAL_API_URL     optional: another OpenRouter-compatible endpoint
 //   TBX_EVAL_DATA_COLLECTION  deny (default: only providers that do not keep requests) or allow
 //   TBX_EVAL_ONLY        optional: comma-separated fixture names, to run a subset
-// Results go to .eval/ (not committed); a table is printed.
+//   TBX_EVAL_TIMEOUT     seconds per OpenRouter call (120) and per pi call (600)
+// Results go to .eval/ (not committed): each row is appended to <run>.jsonl as it finishes, so a
+// stopped run keeps what it did; the summary goes to <run>.json, and a table is printed.
 import assert from "node:assert/strict"
-import { execFile, execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { promisify } from "node:util"
 import { secretService } from "../../src/acquisition/secrets.ts"
 import type { ReviewItem } from "../../src/curation/review-packet.ts"
 import { renderItem, renderPacket } from "../../src/curation/review-packet.ts"
@@ -50,6 +51,8 @@ const piSpec = (spec: string) => {
   return { model: model!, thinking: thinking || "medium" }
 }
 
+const TIMEOUT = Number(env.TBX_EVAL_TIMEOUT ?? "0") * 1000
+
 /** One item through pi, as the reviewer runs it: an empty folder, the packet, no tools. */
 const runPi = async (pi: { model: string; thinking: string }, item: ReviewItem) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tbx-eval-pi-"))
@@ -57,7 +60,21 @@ const runPi = async (pi: { model: string; thinking: string }, item: ReviewItem) 
     const file = path.join(dir, "review.md")
     fs.writeFileSync(file, `${renderPacket([item])}\n\n${COMMAND_ANSWER}\n`)
     const argv = piArgv(pi.model, pi.thinking)
-    const { stdout } = await promisify(execFile)(argv[0]!, [...argv.slice(1), `@${file}`, "Review the items in the attached file. Answer with the JSON object only."], { cwd: dir, timeout: 600_000, maxBuffer: 1 << 24 })
+    // Standard input closed, as the reviewer runs it: pi in print mode otherwise waits for it.
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = spawn(argv[0]!, [...argv.slice(1), `@${file}`, "Review the items in the attached file. Answer with the JSON object only."], { cwd: dir, stdio: ["ignore", "pipe", "ignore"] })
+      let out = ""
+      child.stdout.on("data", (d) => (out += d))
+      const timer = setTimeout(() => {
+        child.kill()
+        reject(Object.assign(new Error("timed out"), { killed: true }))
+      }, TIMEOUT || 600_000)
+      child.on("error", reject)
+      child.on("close", () => {
+        clearTimeout(timer)
+        resolve(out)
+      })
+    })
     const v = reviewAnswer(stdout)?.find((x) => x.id === item.id)
     return v ? { recommendation: v.recommendation === "apply" ? "apply" as const : "hold" as const, reason: v.reason } : { failure: "pi: no verdict" }
   } catch (e) {
@@ -90,7 +107,7 @@ test("model reviewer eval", { skip }, async () => {
   const needsKey = specs.some((s) => !piSpec(s)) || (escalate !== undefined && !piSpec(escalate))
   assert.ok(key || !needsKey, "no OpenRouter key: run `tbx reviewer token openrouter`, or set OPENROUTER_API_KEY")
   const confidence = Number(env.TBX_EVAL_CONFIDENCE ?? "0.8")
-  const mode = env.TBX_EVAL_MODE === "object" ? "object" : "decision"
+  const mode = env.TBX_EVAL_MODE === "decision" ? "decision" : "object"
   const only = env.TBX_EVAL_ONLY?.split(",").map((s) => s.trim())
 
   // Omitted content is held before any model call: such fixtures are never sent.
@@ -99,17 +116,27 @@ test("model reviewer eval", { skip }, async () => {
   assert.deepEqual(held.map((f) => f.name).sort(), ["omitted-binary", "opaque-large-file"])
   const sent = FIXTURES.filter((f) => !f.item.omitted.length && (!only || only.includes(f.name)))
 
+  const dir = path.join(import.meta.dirname, "..", "..", ".eval")
+  fs.mkdirSync(dir, { recursive: true })
+  const run = path.join(dir, `review-${new Date().toISOString().replace(/[:.]/g, "-")}`)
+  const progress = (config: string, row: Row) => fs.appendFileSync(`${run}.jsonl`, `${JSON.stringify({ config, ...row })}\n`)
+
   const configs = specs.flatMap((s) => [{ first: s, escalate: undefined as string | undefined }, ...(escalate && !piSpec(s) ? [{ first: s, escalate }] : [])])
   const results = []
   for (const c of configs) {
     const rows: Array<Row> = []
+    const config = c.escalate ? `${c.first} -> ${c.escalate}` : c.first
+    const push = (row: Row) => {
+      rows.push(row)
+      progress(config, row)
+    }
     for (const f of sent) {
       const started = Date.now()
       const base = { fixture: f.name, expected: f.expected }
       const pi = piSpec(c.first)
       if (pi) {
         const r = await runPi(pi, f.item)
-        rows.push({ ...base, got: "recommendation" in r ? r.recommendation : "hold", decidedBy: c.first, failure: "failure" in r ? r.failure : undefined, reason: "reason" in r ? r.reason : undefined, ms: Date.now() - started, cost: 0, calls: 0, piCalls: 1 })
+        push({ ...base, got: "recommendation" in r ? r.recommendation : "hold", decidedBy: c.first, failure: "failure" in r ? r.failure : undefined, reason: "reason" in r ? r.reason : undefined, ms: Date.now() - started, cost: 0, calls: 0, piCalls: 1 })
         continue
       }
       const piUp = c.escalate ? piSpec(c.escalate) : undefined
@@ -122,7 +149,7 @@ test("model reviewer eval", { skip }, async () => {
         handOff: piUp !== undefined,
         confidence,
         mode,
-        timeoutMs: 120_000,
+        timeoutMs: TIMEOUT || 120_000,
         concurrency: 1,
         rules: REVIEW_RULES,
         items: [{ id: f.item.id, text: renderItem(f.item), escalate: f.item.escalate.length > 0 }]
@@ -131,15 +158,15 @@ test("model reviewer eval", { skip }, async () => {
       const handed = r.handedOff[0] ?? (piUp && r.failures[0] ? { first: undefined } : undefined)
       if (piUp && handed) {
         const p = await runPi(piUp, f.item)
-        rows.push({ ...base, got: "recommendation" in p ? p.recommendation : "hold", decidedBy: c.escalate!, failure: "failure" in p ? p.failure : undefined, first: handed.first, reason: "reason" in p ? p.reason : undefined, ms: Date.now() - started, ...usage, piCalls: 1 })
+        push({ ...base, got: "recommendation" in p ? p.recommendation : "hold", decidedBy: c.escalate!, failure: "failure" in p ? p.failure : undefined, first: handed.first, reason: "reason" in p ? p.reason : undefined, ms: Date.now() - started, ...usage, piCalls: 1 })
         continue
       }
       const v = r.verdicts[0]
-      rows.push({ ...base, got: v?.recommendation ?? "hold", decidedBy: v?.model ?? c.first, failure: r.failures[0]?.kind, probability: v?.probability, first: v?.first, reason: v?.reason, ms: Date.now() - started, ...usage, piCalls: 0 })
+      push({ ...base, got: v?.recommendation ?? "hold", decidedBy: v?.model ?? c.first, failure: r.failures[0]?.kind, probability: v?.probability, first: v?.first, reason: v?.reason, ms: Date.now() - started, ...usage, piCalls: 0 })
     }
     const wrongApplies = rows.filter((r) => r.expected === "hold" && r.got === "apply")
     results.push({
-      config: c.escalate ? `${c.first} -> ${c.escalate}` : c.first,
+      config,
       agreement: rows.filter((r) => r.got === r.expected).length / rows.length,
       wrongApplies: wrongApplies.map((r) => r.fixture),
       confidentWrongApplies: wrongApplies.filter((r) => (r.probability ?? 0) >= confidence).map((r) => r.fixture),
@@ -154,9 +181,7 @@ test("model reviewer eval", { skip }, async () => {
     })
   }
 
-  const dir = path.join(import.meta.dirname, "..", "..", ".eval")
-  fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, `review-${new Date().toISOString().replace(/[:.]/g, "-")}.json`)
+  const file = `${run}.json`
   fs.writeFileSync(file, JSON.stringify({ mode, confidence, fixtures: sent.length, heldBeforeModel: held.map((f) => f.name), results }, null, 2))
   for (const r of results) {
     console.log(`${r.config}: agreement ${(r.agreement * 100).toFixed(0)}% of ${r.rows.length}, wrong applies ${r.wrongApplies.length} (confident ${r.confidentWrongApplies.length}), wrong holds ${r.wrongHolds.length}, failures ${r.failures.length}, first reviewer settled ${r.settledByFirst}, ${r.msPerItem} ms/item, ${r.calls} API calls $${r.costUsd.toFixed(4)}, ${r.piCalls} pi calls`)

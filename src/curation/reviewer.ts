@@ -215,7 +215,7 @@ export class Reviewer extends Context.Service<Reviewer, {
             escalate: typeof setup.config.escalate === "string" ? setup.config.escalate : undefined,
             handOff: setup.pi !== undefined,
             confidence: setup.config.confidence ?? 0.8,
-            mode: setup.config.mode ?? "decision",
+            mode: setup.config.mode ?? "object",
             timeoutMs: (setup.config.timeoutSeconds ?? 120) * 1000,
             rules: REVIEW_RULES,
             items: items.map((i) => ({ id: i.id, text: renderItem(i), escalate: i.escalate.length > 0 }))

@@ -225,7 +225,7 @@ test("upgrade --review with a model provider: a decision per item, escalation wh
   const server = spawn(process.execPath, [FAKE_OPENROUTER, log])
   try {
     const port = await new Promise<string>((resolve) => server.stdout.once("data", (d) => resolve(String(d).trim())))
-    write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { review: { provider: "openrouter", model: "test/fast", escalate: "test/strong", confidence: 0.8, apiUrl: `http://127.0.0.1:${port}/api/v1` } } })
+    write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { review: { provider: "openrouter", mode: "decision", model: "test/fast", escalate: "test/strong", confidence: 0.8, apiUrl: `http://127.0.0.1:${port}/api/v1` } } })
     const noKey = tbx(["upgrade", "--review", "--yes", "p1", "--store", path.join(root, "coll")], env)
     assert.match(noKey.stderr, /no API key for openrouter: store one with `tbx reviewer token openrouter`/)
 
@@ -273,7 +273,7 @@ console.log(JSON.stringify({ items: ids.map((id) => ({ id, recommendation: packe
   const server = spawn(process.execPath, [FAKE_OPENROUTER, log])
   try {
     const port = await new Promise<string>((resolve) => server.stdout.once("data", (d) => resolve(String(d).trim())))
-    write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { review: { provider: "openrouter", model: "test/fast", escalate: { pi: { model: "test/pi", thinking: "high" } }, apiUrl: `http://127.0.0.1:${port}/api/v1` } } })
+    write(env.XDG_CONFIG_HOME, { "toolbox/config.json": { review: { provider: "openrouter", mode: "decision", model: "test/fast", escalate: { pi: { model: "test/pi", thinking: "high" } }, apiUrl: `http://127.0.0.1:${port}/api/v1` } } })
     const shown = tbx(["reviewer", "show"], env).stdout
     assert.match(shown, /Reviewer: openrouter, test\/fast, escalating to pi, test\/pi, thinking high under 0\.8/)
     assert.match(shown, /public sources: sent to openrouter, then pi\n {2}premium sources: held, not sent/)

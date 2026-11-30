@@ -98,13 +98,22 @@ const definition = Decision.make({
   }
 })
 
+const EXPLANATION_SHAPE = `{"summary": "<what changed, plain words, at most three sentences>", "risks": ["<risk>"], "reason": "<one sentence>", "description": <proposed description or null>, "short": <proposed short or null>}`
+const OBJECT_SHAPE = `{"recommendation": "apply" or "hold", "summary": "<what changed, plain words, at most three sentences>", "risks": ["<risk>"], "reason": "<one sentence>", "description": <proposed description or null>, "short": <proposed short or null>}`
+/** The answer's shape in words too: some provider routes drop the response format. */
+const jsonOnly = (shape: string) => `Answer with one JSON object of exactly this shape, and nothing else (no prose, no code fence): ${shape}`
+
 class Unanswered extends Schema.TaggedError<Unanswered>()("Unanswered", { kind: Schema.String }) {}
 
 /** The kind of a failure, for the owner: never a message that could quote the packet. */
 const kindOf = (e: unknown): string => {
   if (e instanceof Unanswered) return e.kind
-  const tag = e as { _tag?: string; reason?: { _tag?: string } }
-  if (tag._tag === "AiError" && tag.reason?._tag) return `provider error (${tag.reason._tag})`
+  const tag = e as { _tag?: string; reason?: { _tag?: string; description?: string; http?: { response?: { status?: number } } } }
+  // OpenRouter's message for an unknown model names only the model; any other text stays unprinted.
+  const unknown = tag.reason?.description?.match(/^Model (\S+) does not exist \(POST \S+\/decisions\)/)
+  if (unknown) return `the decisions endpoint does not offer ${unknown[1]} (set "review.mode" to "object")`
+  const status = tag.reason?.http?.response?.status
+  if (tag._tag === "AiError" && tag.reason?._tag) return `provider error (${tag.reason._tag}${status ? `, HTTP ${status}` : ""})`
   if (tag._tag === "TimeoutError") return "timed out"
   return tag._tag ? `failed (${tag._tag})` : "failed"
 }
@@ -120,7 +129,8 @@ export const reviewWithModel = (req: ModelReviewRequest): Promise<ModelReviewRes
   const client = OpenRouterClient.layer({ apiKey: Redacted.make(req.apiKey), ...(req.apiUrl && { apiUrl: req.apiUrl }) }).pipe(Layer.provide(FetchHttpClient.layer))
   const provider = { data_collection: req.dataCollection } as const
   const timeout = <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.timeout(e, Duration.millis(req.timeoutMs))
-  const prompt = (text: string) => [{ role: "system" as const, content: req.rules }, { role: "user" as const, content: text }]
+  // The schema goes as the response format too; some providers ignore that and answer in prose.
+  const prompt = (text: string, shape: string) => [{ role: "system" as const, content: `${req.rules}\n${jsonOnly(shape)}` }, { role: "user" as const, content: text }]
 
   return Effect.gen(function*() {
     const usage = yield* Ref.make<ModelUsage>({ calls: 0, inputTokens: 0, outputTokens: 0, cost: 0, costReported: 0 })
@@ -145,7 +155,7 @@ export const reviewWithModel = (req: ModelReviewRequest): Promise<ModelReviewRes
         Effect.provide(OpenRouterDecisionModel.layer({ model, config: { provider } }))
       )
     const structured = <S extends typeof Explanation | typeof ObjectAnswer>(model: string, text: string, schema: S) =>
-      LanguageModel.generateObject({ prompt: prompt(text), schema, objectName: "review" }).pipe(
+      LanguageModel.generateObject({ prompt: prompt(text, schema === ObjectAnswer ? OBJECT_SHAPE : EXPLANATION_SHAPE), schema, objectName: "review" }).pipe(
         timeout,
         Effect.tap((r) => count(r.usage.inputTokens.total, r.usage.outputTokens.total, responseCost(r.content))),
         Effect.map((r) => r.value as S["Type"]),
