@@ -71,7 +71,11 @@ export const observe = Effect.fnUntraced(function*(repo: string, commit: string,
     }
   })
   for (const p of found.plugins) {
-    if (!p.path) continue
+    // A repository whose root is a plugin: its parts are its skills, not every root entry.
+    if (!p.path) {
+      for (const k of p.skills) yield* add(k, "skill", (yield* read(k)).folder, lastSegment(k))
+      continue
+    }
     const folder = (yield* read(p.path)).folder
     const pkg = inspect(folder, { name: lastSegment(p.path) })
     if (pkg._tag !== "AgentPlugin" && pkg._tag !== "HarnessPlugin") continue

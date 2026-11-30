@@ -100,7 +100,9 @@ test("import <url> of a source: listed without writing; not in the catalog, refu
 test("catalog add writes no upstream text: descriptions and check messages stay out of the collection", () => {
   const { store } = storeFixture(undefined, "tbx-import-hygiene-")
   const m = machine("tbx-import-hyg-")
+  // The repository root is a plugin: its parts are still its skills.
   const up = repo(path.join(m.root, "extra"), {
+    ".claude-plugin/plugin.json": { name: "extra" },
     "skills/gamma/SKILL.md": "---\nname: gamma\ndescription: PAID-TEXT-MARKER-51c2 says what gamma does.\n---\n\n# gamma\n",
     "skills/delta/SKILL.md": "---\nname: wrong-name\ndescription: PAID-TEXT-MARKER-51c2 again.\n---\n"
   })
@@ -112,6 +114,7 @@ test("catalog add writes no upstream text: descriptions and check messages stay 
   assert.equal(added.status, 0, added.stderr)
   assert.deepEqual(Object.entries(contents(store)).filter(([, t]) => t.includes("PAID-TEXT-MARKER")).map(([f]) => f), [])
   const up2 = JSON.parse(fs.readFileSync(path.join(store, "catalog/extra/upstream.json"), "utf8"))
+  assert.deepEqual(Object.keys(up2.parts).sort(), ["skills/delta", "skills/gamma"])
   assert.equal(up2.parts["skills/delta"].check.warnings + up2.parts["skills/delta"].check.errors > 0, true, "the check is counted, without its message")
   assert.equal(JSON.parse(fs.readFileSync(path.join(store, "catalog/extra/entry.json"), "utf8")).access, "premium")
 })

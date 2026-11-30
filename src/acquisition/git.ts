@@ -163,6 +163,10 @@ export const pullFastForward = (repo: string) => network(repo, repo, ["pull", "-
 export const fetchBranches = (repo: string) =>
   network(repo, repo, ["fetch", "--quiet", "--prune", "--filter=blob:none", "origin", "+refs/heads/*:refs/heads/*"])
 
-/** Downloads the given objects (blobs a blobless clone lacks) in one request. */
+/**
+ * Downloads the given objects (blobs a blobless clone lacks) in one request. No negotiation, as
+ * git's own lazy fetch: otherwise the server takes our commits as "have" and leaves out the blobs
+ * they reach, and the fetch fails ("did not send all necessary objects"; GitHub does this).
+ */
 export const fetchObjects = (repo: string, ids: ReadonlyArray<string>) =>
-  network(repo, repo, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin"], new TextEncoder().encode(ids.join("\n") + "\n"))
+  network(repo, repo, ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin"], new TextEncoder().encode(ids.join("\n") + "\n"))
