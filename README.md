@@ -53,7 +53,7 @@ Adapters are an unofficial convenience, not affiliated with or endorsed by the v
 
 ## Reviewing upstream changes with a model
 
-`tbx upgrade` applies text-only changes after one confirmation, and asks you to read the rest (`--preview --diff`, then `--reviewed`). With `--review`, a reviewer reads every changed skill (and every change to a plugin the collection follows) first, and only what it recommends is applied; a newer MCP server version still needs `--reviewed`. A hold, no answer, a timeout or a part it may not receive stays out, also with `--yes`. A part whose diff tbx cannot show whole (a binary file, a diff over 60,000 characters) is held before any reviewer sees it. The upstream text is fenced as untrusted, the reviewer gets no tools or files, and a model reviewer gets one part per call.
+`tbx upgrade` applies text-only changes after one confirmation, and asks you to read the rest (`--preview --diff`, then `--reviewed`). With `--review`, a reviewer reads every changed skill (and every change to a plugin the collection follows) first, and only what it recommends is applied; a newer MCP server version still needs `--reviewed`. A hold, no answer, a timeout or a part it may not receive stays out, also with `--yes`. A part whose diff tbx cannot show whole (a binary file, a diff over 60,000 characters), or whose license file changed, is held for you before any reviewer sees it. The upstream text is fenced as untrusted, the reviewer gets no tools or files, and a model reviewer gets one part per call.
 
 Configure one in `~/.config/toolbox/config.json` (`tbx reviewer show` prints what is set):
 

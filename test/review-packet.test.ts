@@ -67,6 +67,7 @@ test("reviewItem: an oversized diff, a binary file or no diff is omitted, never 
   assert.deepEqual(gone.omitted, ["no diff: the imported version is no longer in the cache"])
   const whole = reviewItem({ id: "p/d", access: "public", context: ["Source s."], diffs: [{ title: "Upstream d (diff)", text: DIFF }], owner: ["### The collection's current replacement (written by the owner)"] })
   assert.deepEqual(whole.omitted, [])
+  assert.deepEqual(whole.ownerOnly, ["license changed (LICENSE): update the catalog entry's license"], "a license change is the owner's to read")
   assert.match(renderItem(whole), /^## Item p\/d\nSource s\.\n\n### Facts tbx computed[^\n]*\n<<<UNTRUSTED\n- files added[\s\S]*UNTRUSTED>>>\n\n### Upstream d \(diff\)\n<<<UNTRUSTED\ndiff --git[\s\S]*UNTRUSTED>>>\n\n### The collection's current replacement/)
 })
 

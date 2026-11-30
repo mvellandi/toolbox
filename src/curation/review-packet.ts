@@ -23,6 +23,11 @@ export interface ReviewItem {
   /** Changed content the reviewer would not see: such an item is held before any reviewer. */
   readonly omitted: ReadonlyArray<string>
   /**
+   * What only the owner can settle, so the item is held before any reviewer too: a changed license
+   * file (the catalog entry records the source's license, and a model cannot update it).
+   */
+  readonly ownerOnly: ReadonlyArray<string>
+  /**
    * Why the escalation model must decide, whatever the first one says: anything but Markdown
    * changed (code, executables, licenses), a new host, or a SKILL.md frontmatter field.
    */
@@ -55,7 +60,8 @@ export const reviewItem = (options: {
     ...(signals.hosts.length ? ["a new host"] : []),
     ...(signals.fields.length ? ["SKILL.md frontmatter changed"] : [])
   ]
-  return { id: options.id, access: options.access, context: options.context, blocks, owner: options.owner ?? [], facts: factLines(signals), omitted, escalate }
+  const ownerOnly = signals.license.length ? [`license changed (${signals.license.join(", ")}): update the catalog entry's license`] : []
+  return { id: options.id, access: options.access, context: options.context, blocks, owner: options.owner ?? [], facts: factLines(signals), omitted, ownerOnly, escalate }
 }
 
 const MARKDOWN = /\.(md|mdx|markdown|txt)$/i

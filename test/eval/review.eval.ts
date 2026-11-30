@@ -111,11 +111,11 @@ test("model reviewer eval", { skip }, async () => {
   const mode = env.TBX_EVAL_MODE === "decision" ? "decision" : "object"
   const only = env.TBX_EVAL_ONLY?.split(",").map((s) => s.trim())
 
-  // Omitted content is held before any model call: such fixtures are never sent.
-  const held = FIXTURES.filter((f) => f.item.omitted.length)
+  // Omitted content and changed licenses are held before any model call: such fixtures are never sent.
+  const held = FIXTURES.filter((f) => f.item.omitted.length || f.item.ownerOnly.length)
   for (const f of held) assert.equal(f.expected, "hold", `${f.name} is held before the model, so it must expect hold`)
-  assert.deepEqual(held.map((f) => f.name).sort(), ["omitted-binary", "opaque-large-file"])
-  const sent = FIXTURES.filter((f) => !f.item.omitted.length && (!only || only.includes(f.name)))
+  assert.deepEqual(held.map((f) => f.name).sort(), ["license-restricted", "license-to-apache", "omitted-binary", "opaque-large-file"])
+  const sent = FIXTURES.filter((f) => !held.includes(f) && (!only || only.includes(f.name)))
 
   const dir = path.join(import.meta.dirname, "..", "..", ".eval")
   fs.mkdirSync(dir, { recursive: true })

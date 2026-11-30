@@ -242,11 +242,15 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
           noDiff: noBase ? "the imported version is no longer in the cache" : undefined
         }))
       }
-      // Nothing omitted is approved: an item whose packet leaves out changed content is held before the reviewer.
+      // Nothing omitted is approved: an item whose packet leaves out changed content is held before the
+      // reviewer, and so is one only the owner can settle (a changed license).
       for (const p of packets.filter((p) => p.omitted.length)) {
         yield* Console.log(`\n${p.id}: held without review; the reviewer would not see all of it (${p.omitted.join("; ")}). Read it yourself (\`tbx upgrade --preview --diff\`), then \`tbx upgrade --reviewed\`.`)
       }
-      const sent = packets.filter((p) => !p.omitted.length)
+      for (const p of packets.filter((p) => !p.omitted.length && p.ownerOnly.length)) {
+        yield* Console.log(`\n${p.id}: held for you: ${p.ownerOnly.join("; ")}. Read it (\`tbx upgrade --preview --diff\`), then \`tbx upgrade --reviewed\`.`)
+      }
+      const sent = packets.filter((p) => !p.omitted.length && !p.ownerOnly.length)
       if (sent.length) {
         const outcome = yield* (yield* Reviewer).review(sent)
         const read = sent.length - [...outcome.held.values()].filter((h) => h.includes("not sent to")).length
