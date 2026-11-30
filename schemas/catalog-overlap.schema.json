@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/catalog-overlap.schema.json",
+  "title": "catalog/overlaps/<job>.json: one comparison across parts of several entries",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema of this file, for editors"
+    },
+    "title": {
+      "type": "string"
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "others": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Things outside the catalog"
+    },
+    "note": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "parts"
+  ],
+  "additionalProperties": false
+}

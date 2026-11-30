@@ -11,10 +11,12 @@ import { clone, fetchBranches, originIs, resolveCommit } from "../acquisition/gi
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Placement, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { buildKey, lastSegment, placements, withoutParts } from "../store/recipe.ts"
+import type { Catalog } from "../store/catalog-schema.ts"
 import type { Source } from "../store/schema.ts"
 import { collectionRoot } from "../store/store.ts"
 import type { StoreApi } from "../store/store.ts"
 import { adjustMarkdown, builtLinks, setDescription, setSkillName } from "./adjust.ts"
+import { authorizeImport } from "./gate.ts"
 import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
 import { errors, render } from "../packages/problem.ts"
@@ -35,6 +37,8 @@ export interface PartReport {
   /** What was read and what was made, when the part was built. */
   readonly input?: string
   readonly output?: string
+  /** Blocked by the import gate: the collection's catalog has no allow at this input. */
+  readonly unapproved?: true
 }
 
 export interface PluginBuild {
@@ -59,6 +63,8 @@ export interface BuildOptions {
   readonly fetch: boolean
   /** The collection, for its own vendor adapters. */
   readonly collectionRoot: Option.Option<string>
+  /** The collection's catalog: a part without an allow at the input read is not built (the import gate's invariant). */
+  readonly catalog: Catalog
   /**
    * Parts to leave out, per plugin, by their `to` path: the parts an install cannot have (see
    * `unavailableParts`). A plugin whose remaining skills link to a part left out is not built.
@@ -184,6 +190,8 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
     if (vendorHead && part.input !== input) {
       return { report: report("drifted", { input, reason: "the vendor's current version differs from the reviewed one; review it with `tbx upgrade`" }) }
     }
+    const refused = authorizeImport(options.catalog, part.source, [{ path: part.path, input }])
+    if (refused.length) return { report: report("blocked", { reason: `not approved in the catalog: ${refused[0]!.reason}`, input, unapproved: true }) }
     const local = lastSegment(part.to)
     const adjusted = adjustPart(read.folder, local, {
       plugin,
@@ -254,7 +262,7 @@ export const buildInCollections = Effect.fnUntraced(function*(
     const all = yield* m.recipes
     const targets = all.filter((r) => plugins.includes(r.plugin))
     if (!targets.length) continue
-    builds.push(...(yield* buildPlugins(targets, { sources: yield* m.sources, all, fetch: options.fetch, collectionRoot: collectionRoot(m), ...(options.leave && { leave: options.leave }) })))
+    builds.push(...(yield* buildPlugins(targets, { sources: yield* m.sources, all, fetch: options.fetch, collectionRoot: collectionRoot(m), catalog: yield* m.catalog, ...(options.leave && { leave: options.leave }) })))
   }
   // A plugin in two collections is built once, from the first (as it is read).
   const seen = new Set<string>()

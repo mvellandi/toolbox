@@ -1,0 +1,350 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/catalog-entry.schema.json",
+  "title": "catalog/<id>/entry.json: a cataloged source, its parts, reviews and decisions",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema of this file, for editors"
+    },
+    "id": {
+      "type": "string",
+      "description": "The source id recipes name; the folder name"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "skills",
+        "plugin",
+        "collection",
+        "mcp-server",
+        "tool"
+      ]
+    },
+    "locator": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "git": {
+              "type": "string",
+              "description": "The repository URL"
+            },
+            "ref": {
+              "type": "string",
+              "description": "The branch to follow (default: the repository's default)"
+            },
+            "scope": {
+              "type": "string",
+              "description": "The folder the entry is restricted to"
+            }
+          },
+          "required": [
+            "git"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "npm": {
+              "type": "string",
+              "description": "An npm package"
+            }
+          },
+          "required": [
+            "npm"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "api": {
+              "type": "string",
+              "description": "A vendor adapter"
+            }
+          },
+          "required": [
+            "api"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "remote": {
+              "type": "string",
+              "description": "A hosted MCP server's URL"
+            }
+          },
+          "required": [
+            "remote"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "manual": {
+              "type": "string",
+              "description": "A web page; nothing tbx can fetch"
+            }
+          },
+          "required": [
+            "manual"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "access": {
+      "type": "string",
+      "enum": [
+        "public",
+        "premium",
+        "private"
+      ]
+    },
+    "install": {
+      "type": "string",
+      "enum": [
+        "project"
+      ],
+      "description": "An mcp-server that projects pin (servers/<id>.json)"
+    },
+    "maintainer": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string",
+      "description": "The owner's conclusion about the terms"
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "listed": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "description": "Why it is listed"
+        }
+      },
+      "required": [
+        "date"
+      ],
+      "additionalProperties": false
+    },
+    "madeFor": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "parts": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "What it does, in our own words"
+          },
+          "portability": {
+            "type": "string",
+            "enum": [
+              "portable",
+              "harness-specific",
+              "not-portable"
+            ]
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "scripts",
+                "network",
+                "paid-api",
+                "writes-outside-project",
+                "credentials",
+                "unpinned-dependency"
+              ]
+            }
+          },
+          "review": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit (or vendor snapshot) that was read"
+              },
+              "input": {
+                "type": "string",
+                "description": "What was read: git:<tree or blob id>, or server:<digest>"
+              }
+            },
+            "required": [
+              "date"
+            ],
+            "additionalProperties": false
+          },
+          "decision": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "allow",
+                  "deny"
+                ]
+              },
+              "input": {
+                "type": "string",
+                "description": "The input it approves (an allow)"
+              },
+              "commit": {
+                "type": "string",
+                "description": "The commit that input was read at: an import takes it when the head differs"
+              },
+              "date": {
+                "type": "string"
+              },
+              "basis": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "upgrade"
+                ],
+                "description": "review: approved after reading that input; upgrade: the owner confirmed an upstream change, nobody read it"
+              },
+              "publisher": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "allow",
+                      "deny"
+                    ]
+                  },
+                  "input": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false,
+                "description": "In a copied collection: the publisher's decision"
+              }
+            },
+            "required": [
+              "state",
+              "date"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "deny"
+          ]
+        },
+        "date": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "date"
+      ],
+      "additionalProperties": false,
+      "description": "deny blocks every part"
+    },
+    "trials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "commit": {
+            "type": "string"
+          },
+          "harness": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "parts",
+          "harness"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "kind",
+    "locator",
+    "categories",
+    "listed",
+    "parts"
+  ],
+  "additionalProperties": false
+}

@@ -4,6 +4,8 @@
 import { createHash } from "node:crypto"
 import { Config, Console, Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import { buildsDir } from "../acquisition/cache.ts"
+import type { Catalog, CatalogOverlap, CatalogRecord } from "./catalog-schema.ts"
+import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, STRICT } from "./catalog-schema.ts"
 import { FormatUnsupported, PluginNotBuilt, StoreFileInvalid, StoreNotFound, UnknownToolbox } from "./errors.ts"
 import { frontmatter } from "./frontmatter.ts"
 import { collectionName } from "./names.ts"
@@ -69,8 +71,11 @@ export interface StoreApi {
   readonly sources: Effect.Effect<Readonly<Record<string, Source>>, StoreFileInvalid>
   readonly servers: Effect.Effect<ReadonlyArray<ServerDefinition>, StoreFileInvalid>
   readonly hasServer: (id: string) => Effect.Effect<boolean>
-  /** CATALOG.md, None when the store has none. */
-  readonly catalog: Effect.Effect<Option.Option<string>, StoreFileInvalid>
+  /**
+   * The catalog (`catalog/`), decoded strictly. Of a union: every member's entries, the first
+   * collection's winning; the import gate reads only the member that holds the recipe or server.
+   */
+  readonly catalog: Effect.Effect<Catalog, StoreFileInvalid>
   /**
    * The collections read (docs/design/sharing-collections.md, F): this one alone, or each one the
    * config lists, in order. Each member is a single collection; its own `members` is itself.
@@ -165,8 +170,8 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
   const invalid = (file: string) => (e: { readonly message: string }) => new StoreFileInvalid({ file: rel(file), reason: e.message })
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false))
   const readText = (file: string) => fs.readFileString(file).pipe(Effect.mapError(invalid(file)))
-  const readJson = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, file: string) =>
-    readText(file).pipe(Effect.flatMap((text) => Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(Effect.mapError(invalid(file)))))
+  const readJson = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, file: string, strict = false) =>
+    readText(file).pipe(Effect.flatMap((text) => Schema.decodeUnknownEffect(Schema.fromJsonString(schema), strict ? STRICT : undefined)(text).pipe(Effect.mapError(invalid(file)))))
   const listDir = (dir: string) =>
     exists(dir).pipe(Effect.flatMap((ok) => ok ? fs.readDirectory(dir).pipe(Effect.mapError(invalid(dir))) : Effect.succeed([] as Array<string>)))
   const isDir = (p: string) => fs.stat(p).pipe(Effect.map((s) => s.type === "Directory"), Effect.orElseSucceed(() => false))
@@ -257,10 +262,25 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
 
   const hasServer = (id: string) => /^[a-z0-9][a-z0-9.-]*$/.test(id) ? exists(path.join(serversDir, `${id}.json`)) : Effect.succeed(false)
 
-  const catalogFile = path.join(root, "CATALOG.md")
-  const catalog = exists(catalogFile).pipe(
-    Effect.flatMap((ok) => ok ? readText(catalogFile).pipe(Effect.map(Option.some)) : Effect.succeed(Option.none<string>()))
-  )
+  const catalogDir = path.join(root, "catalog")
+  const catalog = Effect.gen(function*() {
+    const entries = new Map<string, CatalogRecord>()
+    for (const name of [...yield* listDir(catalogDir)].sort(byName)) {
+      const dir = path.join(catalogDir, name)
+      if (name === "overlaps" || !(yield* exists(path.join(dir, "entry.json")))) continue
+      const entry = yield* readJson(CatalogEntry, path.join(dir, "entry.json"), true)
+      const upstreamFile = path.join(dir, "upstream.json"), reviewFile = path.join(dir, "review.md")
+      const upstream = (yield* exists(upstreamFile)) ? yield* readJson(CatalogUpstream, upstreamFile, true) : undefined
+      const review = (yield* exists(reviewFile)) ? yield* readText(reviewFile) : undefined
+      entries.set(entry.id, { entry, upstream, review })
+    }
+    const categoriesFile = path.join(catalogDir, "categories.json")
+    const categories = (yield* exists(categoriesFile)) ? (yield* readJson(CatalogCategories, categoriesFile, true)).categories : {}
+    const overlaps = new Map<string, CatalogOverlap>()
+    const overlapDir = path.join(catalogDir, "overlaps")
+    for (const f of [...yield* listDir(overlapDir)].filter((f) => f.endsWith(".json")).sort(byName)) overlaps.set(f.slice(0, -5), yield* readJson(OverlapSchema, path.join(overlapDir, f), true))
+    return { entries, categories, overlaps } satisfies Catalog
+  })
 
   const members: Array<StoreApi> = []
   const self: StoreApi = Store.of({
@@ -318,10 +338,11 @@ function unionStore(members: ReadonlyArray<StoreApi>): StoreApi {
     return out
   })
   const catalog = Effect.forEach(members, (m) => m.catalog).pipe(
-    Effect.map((all) => {
-      const texts = all.filter(Option.isSome).map((o) => o.value.trimEnd())
-      return texts.length ? Option.some(texts.join("\n\n") + "\n") : Option.none<string>()
-    })
+    Effect.map((all): Catalog => ({
+      entries: new Map(all.toReversed().flatMap((c) => [...c.entries])),
+      categories: Object.assign({}, ...all.toReversed().map((c) => c.categories)),
+      overlaps: new Map(all.toReversed().flatMap((c) => [...c.overlaps]))
+    }))
   )
   return Store.of({
     root: primary.root,

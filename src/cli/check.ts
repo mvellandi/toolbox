@@ -4,6 +4,7 @@ import { CliError, Command } from "effect/cli"
 import { checkCollection } from "../curation/check.ts"
 import type { Problem } from "../packages/problem.ts"
 import { error, errors, render, warnings } from "../packages/problem.ts"
+import { emptyCatalog } from "../store/catalog-schema.ts"
 import { Store } from "../store/store.ts"
 import type { ItemKind } from "../store/store.ts"
 import { inCollection, json, store, withCollection } from "./shared.ts"
@@ -25,7 +26,7 @@ export const check = Command.make(
       // Names are unique across the listed collections (the first one wins at install).
       const clashes: Array<Problem> = []
       const where = new Map<string, string>()
-      const names = (kind: ItemKind, ns: ReadonlyArray<string>, root: string) => {
+      const names = (kind: ItemKind | "catalog entry", ns: ReadonlyArray<string>, root: string) => {
         for (const n of ns) {
           const k = `${kind} ${n}`
           if (where.has(k)) clashes.push(error(root, `${kind} ${n} is also in ${where.get(k)}; names must be unique across the listed collections`))
@@ -43,6 +44,8 @@ export const check = Command.make(
         names("plugin", ps, m.root)
         names("source", Object.keys(yield* m.sources), m.root)
         names("server", (yield* m.servers).map((d) => d.name), m.root)
+        // A source lives in one of the collections the user edits; a followed one's catalog is the publisher's.
+        if (!m.followed) names("catalog entry", [...(yield* m.catalog.pipe(Effect.orElseSucceed(() => emptyCatalog))).entries.keys()], m.root)
       }
       for (const m of u.members) {
         const others = [...plugins].filter(([r]) => r !== m.root)

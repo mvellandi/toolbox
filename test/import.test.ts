@@ -6,7 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { GIT_ENV, git, write } from "./fixtures.ts"
-import { storeFiles, storeFixture, tbx, tmpDir, wordsmith } from "./helpers.ts"
+import { storeFiles, storeFixture, tbx, tmpDir, wordsmith, wordsmithInputs } from "./helpers.ts"
 
 const MIT = "MIT License\n\nCopyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software...\n"
 const skill = (name: string) => `---\nname: ${name}\ndescription: ${name} things.\n---\n\n# ${name}\n`
@@ -34,7 +34,10 @@ function machine(prefix: string) {
   return { root, home, env }
 }
 
-test("import <url> of a source: lists it without writing; with paths, creates a collection, adds the source with its license, imports", () => {
+/** Every file of a folder and its bytes, to show that a refusal wrote nothing. */
+const contents = (dir: string) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => !f.startsWith(".git") && fs.statSync(path.join(dir, f)).isFile()).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]))
+
+test("import <url> of a source: listed without writing; not in the catalog, refused with the steps; imported once listed, read and allowed", () => {
   const m = machine("tbx-import-src-")
   const up = repo(path.join(m.root, "pack"), { "LICENSE": MIT, "skills/alpha/SKILL.md": skill("alpha"), "skills/beta/SKILL.md": skill("beta") })
   const coll = path.join(m.home, "toolbox-collection")
@@ -48,37 +51,75 @@ test("import <url> of a source: lists it without writing; with paths, creates a 
   assert.match(look.stdout, /^pack at [0-9a-f]{7}: 2 skills\n {2}skills\/alpha\n {2}skills\/beta\nImport a skill by its path: `tbx import file:\/\/.*pack <path>\.\.\. \[--into <plugin>\]`\./)
   assert.equal(fs.existsSync(coll), false, "listing writes nothing")
 
+  // No import before review: nothing is created, and the steps are named.
+  const refused = tbx(["import", up.url, "skills/alpha"], m.env)
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /nothing imported: file:\/\/.*pack is not in your catalog\. List it, review it, then approve what you take:\n {2}tbx catalog add file:.*pack --category <slug>\n.*\n {2}tbx catalog reviewed pack skills\/alpha\n {2}tbx catalog allow pack skills\/alpha\n {2}tbx import pack skills\/alpha/)
+  assert.equal(fs.existsSync(coll), false)
+
+  assert.equal(tbx(["collection", "init", "--dir", coll], m.env).status, 0)
+  write(coll, { "catalog/categories.json": { categories: { kits: { title: "Kits" } } } })
+  assert.match(tbx(["catalog", "add", up.url, "--category", "nope"], m.env).stderr, /unknown category nope/)
+  const added = tbx(["catalog", "add", up.url, "--category", "kits", "--note", "Two small skills."], m.env)
+  assert.equal(added.status, 0, added.stderr)
+  assert.match(added.stdout, new RegExp(`^Listed pack \\(skills\\) in ${coll}: 2 part\\(s\\) at ${up.commit.slice(0, 7)}, MIT\\.\\nWrote catalog/pack/entry\\.json, catalog/pack/upstream\\.json, sources\\.json\\. Nothing is approved`))
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")).sources, { pack: { url: up.url, license: "MIT" } })
+  const upstream = JSON.parse(fs.readFileSync(path.join(coll, "catalog/pack/upstream.json"), "utf8"))
+  assert.deepEqual(Object.keys(upstream.parts), ["skills/alpha", "skills/beta"])
+  assert.deepEqual(upstream.parts["skills/alpha"], { kind: "skill", name: "alpha", input: `git:${git(up.url.slice(7), ["rev-parse", `${up.commit}:skills/alpha`])}`, files: 1, lines: 6, check: { errors: 0, warnings: 0 } })
+  assert.match(tbx(["catalog", "add", up.url, "--category", "kits"], m.env).stderr, /pack is already in the catalog/)
+  assert.equal(tbx(["catalog", "refresh", "pack"], m.env).stdout, `pack: unchanged at ${up.commit.slice(0, 7)}; nothing written.\n`)
+
+  // Listed is not enough, by id or by URL; a refusal writes nothing.
+  const before = contents(coll)
+  assert.match(tbx(["import", "pack", "skills/alpha"], m.env).stderr, /nothing imported: the catalog does not approve what would be taken\n {2}pack:skills\/alpha: listed, not reviewed/)
+  assert.match(tbx(["import", up.url, "skills/alpha"], m.env).stderr, /pack:skills\/alpha: listed, not reviewed/)
+  assert.match(tbx(["catalog", "allow", "pack", "skills/alpha"], m.env).stderr, /not reviewed: pack:skills\/alpha/)
+  assert.deepEqual(contents(coll), before)
+
+  assert.match(tbx(["catalog", "reviewed", "pack", "skills/alpha"], m.env).stdout, new RegExp(`^pack:skills/alpha: read at ${up.commit.slice(0, 7)} \\(git:[0-9a-f]{7}\\)\\n`))
+  assert.match(tbx(["import", "pack", "skills/alpha"], m.env).stderr, /pack:skills\/alpha: reviewed, not approved: `tbx catalog allow pack skills\/alpha`/)
+  assert.match(tbx(["catalog", "allow", "pack", "skills/alpha"], m.env).stdout, /^pack:skills\/alpha: allow at git:[0-9a-f]{7}\n/)
   const first = tbx(["import", up.url, "skills/alpha"], m.env)
   assert.equal(first.status, 0, first.stderr)
-  assert.match(first.stdout, new RegExp(`Created a collection at ${coll}\\.\\nAdded source pack \\(MIT, from LICENSE\\)\\.\\nCreated plugin pack 0\\.1\\.0: imported alpha from pack at ${up.commit.slice(0, 7)}\\.`))
-  const sources = JSON.parse(fs.readFileSync(path.join(coll, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
-  assert.deepEqual(sources.sources, { pack: { url: up.url, license: "MIT" } })
+  assert.match(first.stdout, new RegExp(`^Created plugin pack 0\\.1\\.0: imported alpha from pack at ${up.commit.slice(0, 7)}\\.`))
+  assert.match(tbx(["catalog", "pack", "--full"], m.env).stdout, /^pack  pack  \[skills; kits\]  1 listed, 1 read; 1 allowed\n {4}Two small skills\.\n {4}skills\/alpha  read  allow  in pack\n {4}skills\/beta  listed  pending\n/)
 
-  // The same URL again uses the source it already is; so does its id.
+  // The same URL again uses the source it already is; beta needs its own approval.
+  assert.match(tbx(["import", up.url, "skills/beta", "--into", "more"], m.env).stderr, /pack:skills\/beta: listed, not reviewed/)
+  tbx(["catalog", "reviewed", "pack", "skills/beta"], m.env)
+  tbx(["catalog", "allow", "pack", "skills/beta"], m.env)
   const second = tbx(["import", up.url, "skills/beta", "--into", "more"], m.env)
   assert.equal(second.status, 0, second.stderr)
-  assert.doesNotMatch(second.stdout, /Added source/)
   assert.match(second.stdout, /Created plugin more 0\.1\.0: imported beta from pack/)
   assert.match(tbx(["import", "pack", "skills/beta", "--into", "pack"], m.env).stdout, /Updated plugin pack .*: imported beta from pack/)
+  const checked = tbx(["check"], m.env)
+  assert.equal(checked.status, 0, checked.stdout)
 })
 
-test("import <url> into a reviewed collection: the source gets a pending catalog entry that check reports", () => {
-  const { store } = storeFixture(undefined, "tbx-import-reviewed-")
-  const m = machine("tbx-import-rev-")
-  const up = repo(path.join(m.root, "extra"), { "skills/gamma/SKILL.md": skill("gamma") })
-  const r = tbx(["import", up.url, "skills/gamma", "--into", "words", "--store", store], m.env)
-  assert.equal(r.status, 0, r.stderr)
-  assert.match(r.stdout, /CATALOG\.md: added extra as pending review/)
-  assert.match(r.stdout, /Added source extra \(license unknown: nothing recorded\)\./)
-  const catalog = fs.readFileSync(path.join(store, "CATALOG.md"), "utf8")
-  assert.match(catalog, /\n## Pending review\n\n### extra\n\n- \*\*id:\*\* `extra`\n- \*\*url:\*\* file:\/\/.*\n- \*\*kind:\*\* skills\n- \*\*license:\*\* unknown\n- \*\*verdict:\*\* pending\n/)
-  assert.match(tbx(["check", "--store", store], m.env).stdout, /CATALOG\.md: extra: pending review/)
+test("catalog add writes no upstream text: descriptions and check messages stay out of the collection", () => {
+  const { store } = storeFixture(undefined, "tbx-import-hygiene-")
+  const m = machine("tbx-import-hyg-")
+  const up = repo(path.join(m.root, "extra"), {
+    "skills/gamma/SKILL.md": "---\nname: gamma\ndescription: PAID-TEXT-MARKER-51c2 says what gamma does.\n---\n\n# gamma\n",
+    "skills/delta/SKILL.md": "---\nname: wrong-name\ndescription: PAID-TEXT-MARKER-51c2 again.\n---\n"
+  })
+  // Unknown to the catalog: refused, nothing written.
+  const before = contents(store)
+  assert.match(tbx(["import", up.url, "skills/gamma", "--into", "words", "--store", store], m.env).stderr, /is not in your catalog/)
+  assert.deepEqual(contents(store), before)
+  const added = tbx(["catalog", "add", up.url, "--category", "writing", "--access", "premium", "--store", store], m.env)
+  assert.equal(added.status, 0, added.stderr)
+  assert.deepEqual(Object.entries(contents(store)).filter(([, t]) => t.includes("PAID-TEXT-MARKER")).map(([f]) => f), [])
+  const up2 = JSON.parse(fs.readFileSync(path.join(store, "catalog/extra/upstream.json"), "utf8"))
+  assert.equal(up2.parts["skills/delta"].check.warnings + up2.parts["skills/delta"].check.errors > 0, true, "the check is counted, without its message")
+  assert.equal(JSON.parse(fs.readFileSync(path.join(store, "catalog/extra/entry.json"), "utf8")).access, "premium")
 })
 
 test("import of a collection: an independent copy at a fixed commit, without adapters; its servers wait for approval; a second one is refused", () => {
   const m = machine("tbx-import-coll-")
   const words = wordsmith(m.root)
-  const files = storeFiles(`file://${words.up}`, words.commit)
+  const files = storeFiles(`file://${words.up}`, words.commit, wordsmithInputs(words.up, words.commit))
   files["adapters/vendor.json"] = { format: 1, id: "vendor" }
   files["toolbox-collection.json"] = { format: 1, id: "c-original", name: "Shared" }
   const up = repo(path.join(m.root, "shared"), files)
@@ -100,10 +141,22 @@ test("import of a collection: an independent copy at a fixed commit, without ada
   assert.equal(fs.existsSync(path.join(coll, "adapters")), false)
   assert.equal(git(coll, ["log", "--format=%s"]), `From ${up.url} at ${up.commit}`)
 
-  // A project: the copy's plugin server is held until approved.
+  // Its catalog keeps the publisher's judgments, not its approvals: the new owner decides.
+  assert.match(r.stdout, /every decision is pending until you make it/)
+  assert.match(r.stdout, /tbx check found \d+ problem\(s\)/)
+  const entry = JSON.parse(fs.readFileSync(path.join(coll, "catalog/wordsmith/entry.json"), "utf8"))
+  assert.equal(entry.parts["skills/edit"].decision.state, "pending")
+  assert.equal(entry.parts["skills/edit"].decision.publisher.state, "allow")
   const project = path.join(m.root, "project")
   fs.mkdirSync(project)
   git(m.root, ["init", "-q", project])
+  assert.match(tbx(["use", "design", "--project", project, "--no-trust"], m.env).stderr, /words\/skills\/edit: blocked \(not approved in the catalog: reviewed, not approved/)
+  assert.match(tbx(["catalog", "allow", "wordsmith", "--publisher", "--all"], m.env).stdout, /wordsmith:skills\/edit: allow at git:[0-9a-f]{7}\nwordsmith:skills\/speak: allow/)
+  tbx(["catalog", "allow", "context", "--publisher", "--all"], m.env)
+  const fixed = tbx(["check"], m.env)
+  assert.equal(fixed.status, 0, fixed.stdout)
+
+  // A project: the copy's plugin server is held until approved.
   const use = tbx(["use", "design", "--project", project, "--no-trust"], m.env)
   assert.equal(use.status, 0, use.stderr)
   assert.match(use.stdout, /MCP server shapes\/geometry needs your review before it runs/)

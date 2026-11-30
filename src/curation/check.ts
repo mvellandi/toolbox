@@ -2,6 +2,7 @@
 // shows), references resolve, every plugin builds from the cache and passes the package check,
 // and toolboxes keep within their description budget. Offline; it writes only to the build cache.
 import { Effect, FileSystem, Option, Path, Result, Schema } from "effect"
+import type { PlatformError } from "effect/PlatformError"
 import { bundledAdapterIds } from "../acquisition/adapter.ts"
 import { readDiskFolder } from "../acquisition/folder.ts"
 import { serverProblem } from "../harness/mcp.ts"
@@ -13,7 +14,9 @@ import { accessOf, ServerDefinition, SourcesFile, ToolboxDefinition } from "../s
 import { COLLECTION_FILE, CollectionFile, collectionRoot, Store } from "../store/store.ts"
 import { unavailableParts } from "./availability.ts"
 import { buildPlugins, cacheBuilds } from "./build.ts"
-import { catalogEntries } from "./catalog.ts"
+import type { Catalog, CatalogOverlap, CatalogRecord } from "../store/catalog-schema.ts"
+import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, SERVER_PART } from "../store/catalog-schema.ts"
+import { authorizeImport, inScope, partsOf, refusalLines, serverInput } from "./gate.ts"
 import { descriptionChars } from "./contents.ts"
 
 /** Above this, a toolbox is too big to combine with another in one project (docs/sources.md, rule 4). */
@@ -63,12 +66,9 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
   for (const [id, src] of Object.entries(sources)) {
     if (/^proprietary$/i.test(src.license ?? "") && accessOf(src) === "public") problems.push(warning("sources.json", `source ${id}: the license is proprietary but access is public; set "access": "premium" or "private"`))
   }
-  const catalog = Option.getOrUndefined(yield* store.catalog)
-  if (catalog) {
-    const ids = new Set(catalogEntries(catalog).map((e) => e.id))
-    for (const id of Object.keys(sources)) if (!ids.has(id)) problems.push(warning("sources.json", `source ${id} has no CATALOG.md entry`))
-    for (const e of catalogEntries(catalog)) if (e.verdict === "pending") problems.push(warning("CATALOG.md", `${e.id ?? e.title}: pending review (imported, not reviewed yet; review it and set its verdict)`))
-  }
+  // The catalog, decoded strictly file by file: what decodes is what the gate reads below.
+  const catalog = yield* checkCatalog(decodeFile, problems)
+  for (const id of Object.keys(sources)) if (!catalog.entries.has(id)) problems.push(warning("sources.json", `source ${id} is not in the catalog (catalog/${id}/entry.json)`))
 
   const pluginNames = yield* store.pluginNames
   const toolboxes: Array<{ name: string; plugins: ReadonlyArray<string> }> = []
@@ -102,11 +102,17 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
     }
     const tos = r.value.parts.map((x) => x.to)
     for (const to of new Set(tos.filter((t, i) => tos.indexOf(t) !== i))) problems.push(error(rel, `two parts go to ${to}`))
+    // The import gate's invariant: every part has an allow at its recorded input (a part without one is checked when it is built).
+    for (const x of r.value.parts) {
+      if (x.input === undefined) continue
+      for (const line of refusalLines(x.source, authorizeImport(catalog, x.source, [{ path: x.path, input: x.input }]))) problems.push(error(rel, `${x.to}: not approved: ${line}`))
+    }
   }
 
   // Every recipe builds from the cache, and the built plugin passes the package check.
   const all = (yield* store.recipes).filter((r) => withRecipe.has(r.plugin))
-  const builds = yield* buildPlugins(all, { sources: yield* store.sources, all, fetch: false, collectionRoot: collectionRoot(store) })
+  const builds = yield* buildPlugins(all, { sources: yield* store.sources, all, fetch: false, collectionRoot: collectionRoot(store), catalog })
+  const recorded = new Set(all.flatMap((r) => r.recipe.parts.filter((p) => p.input !== undefined).map((p) => `${r.plugin}\0${p.to}`)))
   yield* cacheBuilds(builds)
   // A part this user has no access to (premium without a token, private not here) is not a problem of the collection.
   const unavailable = new Set((yield* unavailableParts(all.map((r) => r.plugin))).map((l) => `${l.plugin}\0${l.to}`))
@@ -115,6 +121,8 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
     for (const p of b.parts) {
       const where = `${at}: ${p.to}`
       if (p.state === "blocked" && unavailable.has(`${b.plugin}\0${p.to}`)) continue
+      // Reported above, from the recorded input.
+      if (p.unapproved && recorded.has(`${b.plugin}\0${p.to}`)) continue
       if (p.state === "blocked") {
         const offline = /offline|not in the cache/.test(p.reason ?? "")
         problems.push(offline ? warning(where, `not in the source cache; run \`tbx build\` (${p.reason})`) : error(where, p.reason ?? "cannot be built"))
@@ -151,6 +159,76 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
     if (d.value.name !== f.slice(0, -5)) problems.push(warning(rel, `name ${d.value.name} differs from the file name`))
     const why = serverProblem(d.value.server)
     if (why) problems.push(error(rel, `server: ${why}`))
+    const id = f.slice(0, -5)
+    for (const line of refusalLines(id, authorizeImport(catalog, id, [{ path: SERVER_PART, input: serverInput(d.value) }]))) problems.push(error(rel, `not approved: ${line}`))
   }
   return problems
+})
+
+type DecodeFile = <S extends Schema.ConstraintDecoder<unknown>>(rel: string, schema: S, strict?: boolean) => Effect.Effect<Option.Option<S["Type"]>, PlatformError>
+
+/**
+ * `catalog/`: each file decodes strictly; folder names are ids; categories, overlaps and trials
+ * name what exists; part paths lie inside the entry's scope; a decision on `basis: review`
+ * approves the input that was reviewed; review.md sections have review records. Returns what decoded.
+ */
+const checkCatalog = Effect.fnUntraced(function*(decodeFile: DecodeFile, problems: Array<Problem>) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = (yield* Store).root
+  const dir = path.join(root, "catalog")
+  const exists = (rel: string) => fs.exists(path.join(root, rel)).pipe(Effect.orElseSucceed(() => false))
+  const names = yield* fs.readDirectory(dir).pipe(Effect.map((n) => [...n].sort()), Effect.orElseSucceed(() => [] as Array<string>))
+  const entries = new Map<string, CatalogRecord>()
+  for (const name of names) {
+    if (name === "overlaps" || name.endsWith(".json") || name.startsWith(".")) continue
+    const at = `catalog/${name}`
+    if (!(yield* exists(`${at}/entry.json`))) {
+      problems.push(warning(at, "no entry.json"))
+      continue
+    }
+    const entry = yield* decodeFile(`${at}/entry.json`, CatalogEntry)
+    if (Option.isNone(entry)) continue
+    if (entry.value.id !== name) problems.push(error(`${at}/entry.json`, `id ${entry.value.id} differs from the folder name`))
+    const upstream = (yield* exists(`${at}/upstream.json`)) ? Option.getOrUndefined(yield* decodeFile(`${at}/upstream.json`, CatalogUpstream)) : undefined
+    const review = (yield* exists(`${at}/review.md`)) ? yield* fs.readFileString(path.join(root, at, "review.md")).pipe(Effect.orElseSucceed(() => "")) : undefined
+    entries.set(entry.value.id, { entry: entry.value, upstream, review })
+  }
+  const categories = (yield* exists("catalog/categories.json")) ? Option.match(yield* decodeFile("catalog/categories.json", CatalogCategories), { onNone: () => ({}), onSome: (c) => c.categories }) : {}
+  const overlaps = new Map<string, CatalogOverlap>()
+  const overlapFiles = yield* fs.readDirectory(path.join(dir, "overlaps")).pipe(Effect.map((n) => n.filter((f) => f.endsWith(".json")).sort()), Effect.orElseSucceed(() => [] as Array<string>))
+  for (const f of overlapFiles) {
+    const o = yield* decodeFile(`catalog/overlaps/${f}`, OverlapSchema)
+    if (Option.isSome(o)) overlaps.set(f.slice(0, -5), o.value)
+  }
+
+  for (const [id, r] of entries) {
+    const rel = `catalog/${id}/entry.json`
+    const e = r.entry
+    for (const c of e.categories) if (!(c in categories)) problems.push(error(rel, `unknown category ${c} (not in catalog/categories.json)`))
+    for (const [p, part] of Object.entries(e.parts)) {
+      if (!inScope(e, p)) problems.push(error(rel, `part ${p} is outside the entry's scope`))
+      const d = part.decision
+      if (d?.state === "allow" && d.basis !== "upgrade") {
+        if (!part.review) problems.push(error(rel, `part ${p}: allowed on basis review, with no review record`))
+        else if (part.review.input !== d.input) problems.push(error(rel, `part ${p}: allowed at another input than the one reviewed (use \`tbx catalog reviewed\`, then \`tbx catalog allow\`)`))
+      }
+      if (d?.state === "allow" && !d.input && p !== "." ) problems.push(error(rel, `part ${p}: an allow names the input it approves`))
+    }
+    const known = new Set(partsOf(r))
+    for (const t of e.trials ?? []) for (const p of t.parts) if (!known.has(p)) problems.push(error(rel, `trial ${t.date}: unknown part ${p}`))
+    for (const m of (r.review ?? "").matchAll(/^## (.+?)\s*$/gm)) {
+      const p = m[1]!.replace(/^`|`$/g, "")
+      if (known.has(p) && !e.parts[p]?.review) problems.push(warning(`catalog/${id}/review.md`, `section ${p} has no review record in entry.json (\`tbx catalog reviewed ${id} ${p}\`)`))
+    }
+  }
+  for (const [name, o] of overlaps) {
+    for (const ref of o.parts) {
+      const colon = ref.indexOf(":")
+      const r = entries.get(ref.slice(0, colon))
+      if (!r) problems.push(error(`catalog/overlaps/${name}.json`, `unknown entry in ${ref}`))
+      else if (!partsOf(r).includes(ref.slice(colon + 1))) problems.push(error(`catalog/overlaps/${name}.json`, `unknown part in ${ref}`))
+    }
+  }
+  return { entries, categories, overlaps } satisfies Catalog
 })

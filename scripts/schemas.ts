@@ -7,6 +7,7 @@ import { Recipe } from "../src/store/recipe.ts"
 import { schemaUrl, ServerDefinition, SourcesFile, ToolboxDefinition } from "../src/store/schema.ts"
 import type { CollectionFileKind } from "../src/store/schema.ts"
 import { CollectionFile } from "../src/store/store.ts"
+import { CatalogCategories, CatalogEntry, CatalogOverlap, CatalogUpstream } from "../src/store/catalog-schema.ts"
 
 // Closed objects catch a misspelled key, except in server files, whose server entry tbx models only in part.
 const files: Array<[CollectionFileKind, Schema.Top, string]> = [
@@ -14,7 +15,11 @@ const files: Array<[CollectionFileKind, Schema.Top, string]> = [
   ["toolbox", ToolboxDefinition, "toolboxes/<name>.json: a toolbox, a named list of plugins"],
   ["recipe", Recipe, "plugins/<name>/recipe.json: which upstream folders a plugin takes, and its adjustments"],
   ["sources", SourcesFile, "sources.json: the sources a collection takes parts from"],
-  ["server", ServerDefinition, "servers/<id>.json: a project-level MCP server"]
+  ["server", ServerDefinition, "servers/<id>.json: a project-level MCP server"],
+  ["catalog-entry", CatalogEntry, "catalog/<id>/entry.json: a cataloged source, its parts, reviews and decisions"],
+  ["catalog-upstream", CatalogUpstream, "catalog/<id>/upstream.json: what tbx observed of a source at a commit (written by tbx only)"],
+  ["catalog-categories", CatalogCategories, "catalog/categories.json: the catalog's categories"],
+  ["catalog-overlap", CatalogOverlap, "catalog/overlaps/<job>.json: one comparison across parts of several entries"]
 ]
 const dir = path.resolve(import.meta.dirname, "..", "schemas")
 const check = process.argv.includes("--check")

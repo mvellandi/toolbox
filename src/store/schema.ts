@@ -4,7 +4,7 @@ import { Schema } from "effect"
 
 /** Where the JSON Schemas of collection files are published (generated from these schemas: `npm run schemas`). */
 export const SCHEMA_BASE = "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/"
-export type CollectionFileKind = "collection" | "toolbox" | "recipe" | "sources" | "server"
+export type CollectionFileKind = "collection" | "toolbox" | "recipe" | "sources" | "server" | "catalog-entry" | "catalog-upstream" | "catalog-categories" | "catalog-overlap"
 export const schemaUrl = (kind: CollectionFileKind) => `${SCHEMA_BASE}${kind}.schema.json`
 /** The value with its `$schema` first, as every collection file tbx writes has it, so that editors complete and check hand edits. */
 export const withSchema = <T extends object>(kind: CollectionFileKind, value: T) => {

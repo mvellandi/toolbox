@@ -34,7 +34,29 @@ export function upstreamRepo(root: string) {
   return { up, commit: git(up, ["rev-parse", "HEAD"]) }
 }
 
-/** An empty collection with the upstream as source `up` and a toolbox `all` of `plugins`. */
+const SCHEMAS = "https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/"
+
+/**
+ * A test convenience, not what an owner does: a catalog entry for `id` that has read and approved
+ * every folder and file of `repo` at its HEAD (kept: approvals of earlier commits stay).
+ */
+export function approveAll(coll: string, id: string, repo: string, url = `file://${repo}`, extra: Record<string, unknown> = {}) {
+  const commit = git(repo, ["rev-parse", "HEAD"])
+  const file = path.join(coll, "catalog", id, "entry.json")
+  const old = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) as { parts: Record<string, unknown> } : { parts: {} }
+  const parts: Record<string, unknown> = { ...old.parts }
+  for (const line of git(repo, ["ls-tree", "-r", "-t", commit]).split("\n").filter(Boolean)) {
+    const [meta, p] = line.split("\t") as [string, string]
+    const input = `git:${meta.split(" ")[2]}`
+    parts[p] ??= { review: { date: "2026-11-01", commit, input }, decision: { state: "allow", input, commit, date: "2026-11-01", basis: "review" } }
+  }
+  const cats = path.join(coll, "catalog", "categories.json")
+  const known = fs.existsSync(cats) ? (JSON.parse(fs.readFileSync(cats, "utf8")) as { categories: Record<string, unknown> }).categories : {}
+  if (!known.test) write(coll, { "catalog/categories.json": { $schema: `${SCHEMAS}catalog-categories.schema.json`, categories: { ...known, test: { title: "Test" } } } })
+  write(coll, { [`catalog/${id}/entry.json`]: { $schema: `${SCHEMAS}catalog-entry.schema.json`, ...old, id, title: id, kind: "skills", locator: { git: url }, categories: ["test"], listed: { date: "2026-11-01" }, ...extra, parts } })
+}
+
+/** An empty collection with the upstream as source `up` (every part approved at its HEAD) and a toolbox `all` of `plugins`. */
 export function collectionBase(coll: string, up: string, plugins: Array<string> = []) {
   const $schema = (kind: string) => `https://raw.githubusercontent.com/mvellandi/toolbox/main/schemas/${kind}.schema.json`
   write(coll, {
@@ -43,6 +65,7 @@ export function collectionBase(coll: string, up: string, plugins: Array<string> 
     "sources.json": { $schema: $schema("sources"), sources: { up: { url: `file://${up}`, license: "MIT" } } }
   })
   fs.mkdirSync(path.join(coll, "plugins"), { recursive: true })
+  approveAll(coll, "up", up)
 }
 
 export const files = (dir: string): Record<string, string> => {

@@ -67,6 +67,8 @@ const ADAPTER = {
   response: { skills: "skills", name: "name", files: "files", path: "path", content: "content", encoding: "base64" }
 }
 
+const MOCK_ENTRY = { id: "mock", title: "Mock Vendor", kind: "skills", locator: { api: "mock" }, access: "premium", license: "proprietary", categories: ["paid"], listed: { date: "2026-11-01" }, parts: {} }
+
 async function setup() {
   const root = tmpDir("tbx-vendor-")
   const coll = path.join(root, "coll"), bin = path.join(root, "bin"), secrets = path.join(root, "secrets"), mock = path.join(root, "mock")
@@ -104,6 +106,9 @@ async function setup() {
 test("paid source: add, token, approval, fetch, refusals; the token goes only to the approved host", async () => {
   const { coll, run, replies, requests, secrets, snapshots } = await setup()
 
+  // A source is in the catalog first; a vendor entry is written by hand.
+  assert.match(run(["source", "add", "mock", "--api", "mock"]).stderr, /mock is not in the catalog of .*: list it first/)
+  write(coll, { "catalog/mock/entry.json": MOCK_ENTRY, "catalog/categories.json": { categories: { paid: { title: "Paid" } } } })
   const added = run(["source", "add", "mock", "--api", "mock"])
   assert.equal(added.status, 0, added.stderr)
   assert.match(added.stdout, /Added paid source mock \(adapter mock\)\.\nVendor: Mock Vendor, https:\/\/vendor\.example\nThis adapter is an unofficial convenience/)
@@ -175,9 +180,16 @@ test("paid source: add, token, approval, fetch, refusals; the token goes only to
 
 test("paid source in recipes: import, then a build on a fresh cache is exact, or drifted when the vendor changed", async () => {
   const { coll, run, replies, env, snapshots } = await setup()
+  write(coll, { "catalog/mock/entry.json": MOCK_ENTRY, "catalog/categories.json": { categories: { paid: { title: "Paid" } } } })
   run(["source", "add", "mock", "--api", "mock"])
   run(["source", "token", "mock"], "tok-123\n")
   run(["source", "approve", "mock"])
+  assert.match(run(["import", "mock", "skills/alpha", "--into", "paid"]).stderr, /mock:skills\/alpha: listed, not reviewed/)
+  // Reviewed and approved at the snapshot that was read; the catalog records ids, never the paid text.
+  assert.equal(run(["source", "fetch", "mock"]).status, 0)
+  const reviewed = run(["catalog", "reviewed", "mock", "skills/alpha", "skills/beta"])
+  assert.equal(reviewed.status, 0, reviewed.stderr)
+  assert.equal(run(["catalog", "allow", "mock", "skills/alpha", "skills/beta"]).status, 0)
   const imported = run(["import", "mock", "skills/alpha", "skills/beta", "--into", "paid"])
   assert.equal(imported.status, 0, imported.stderr)
   assert.match(imported.stdout, /Created plugin paid 0\.1\.0: imported alpha, beta from mock/)

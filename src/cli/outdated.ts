@@ -1,6 +1,6 @@
 import { Console, Effect } from "effect"
 import { Command } from "effect/cli"
-import type { AddedRow, CatalogRow, FollowRow, ManifestRow, Row, ServerRow, SkillRow } from "../curation/outdated.ts"
+import type { AddedRow, ApprovalRow, CatalogRow, FollowRow, ManifestRow, Row, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { outdatedRows } from "../curation/outdated.ts"
 import { json, store, perCollection } from "./shared.ts"
 
@@ -35,10 +35,11 @@ export const serverNote = (r: ServerRow) =>
   r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago`
 
 const catalogNote = (r: CatalogRow) => {
-  if (r.state === "no-entry") return "no CATALOG.md entry"
-  if (r.state === "no-commit") return "the entry's reviewed line names no commit or snapshot"
-  if (r.state === "no-base") return `reviewed commit ${r.reviewed} is not in the source cache`
-  if (r.state === "current") return "entry reviewed at the newest commit"
+  if (r.state === "no-entry") return "not in the catalog"
+  if (r.state === "no-commit") return "the entry has no listing (upstream.json) and no review with a commit"
+  if (r.state === "no-base") return `commit ${r.reviewed} is not in the source cache`
+  if (r.state === "unknown") return "cannot tell: git could not compare the commits"
+  if (r.state === "current") return "entry looked at the newest commit"
   if (r.state === "unchanged") return `newer commit, no file changed${r.scope ? ` in ${r.scope}/` : ""}`
   const notes: Array<string> = []
   if (r.added?.length) notes.push(`${r.added.length} skills added (${nameList(r.added)})`)
@@ -46,8 +47,11 @@ const catalogNote = (r: CatalogRow) => {
   if (r.changed?.length) notes.push(`${r.changed.length} changed (${nameList(r.changed)})`)
   if (r.license?.length) notes.push(`license file changed (${r.license.join(", ")})`)
   if (r.otherFiles) notes.push(`${r.otherFiles} other files changed`)
-  return `${notes.join("; ")}; re-read what matters, then move the entry's reviewed commit`
+  return `${notes.join("; ")}; re-read what matters (\`tbx catalog refresh\`, \`tbx catalog reviewed\`)`
 }
+
+const approvalNote = (r: ApprovalRow) =>
+  `approved ${r.approved}${r.approvedCommit ? ` at ${r.approvedCommit}` : ""}; ${r.reviewed ? `last read ${r.reviewed}${r.reviewedCommit ? ` at ${r.reviewedCommit}` : ""}` : "never read"}`
 
 const printRows = (rows: ReadonlyArray<Row>) =>
   Effect.gen(function*() {
@@ -67,6 +71,9 @@ const printRows = (rows: ReadonlyArray<Row>) =>
     for (const r of of("catalog")) {
       yield* Console.log(`catalog      ${r.source}\t${r.reviewed ?? ""}${r.latest && r.state !== "current" ? `..${r.latest}` : ""}\t${catalogNote(r)}`)
     }
+    const approvals = of("approval")
+    if (approvals.length) yield* Console.log("\nApproved without reading (an upgrade moved the approval; review them, then `tbx catalog reviewed` and `tbx catalog allow`):")
+    for (const r of approvals) yield* Console.log(`  ${r.source}:${r.path}\t${approvalNote(r)}`)
     for (const r of of("adapter")) {
       const note = r.state === "newer" ? `newer installer: ${r.latest}; re-read it and update the adapter (docs/sources.md, paid sources)` : r.state === "current" ? "installer unchanged" : "npm not checked"
       yield* Console.log(`adapter      ${r.source}\t${r.package}@${r.readVersion}\t${note}`)
@@ -79,6 +86,8 @@ export const summary = (rows: ReadonlyArray<Row>) => {
   const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length
   const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. Details: \`tbx outdated\`; apply: \`tbx upgrade\`.` : "The collection is up to date with upstream."]
   if (stale) out.push(`Catalog: ${stale} ${stale === 1 ? "entry is" : "entries are"} older than upstream (the monthly pass re-reads them; docs/sources.md, "Reviews").`)
+  const unread = rows.filter((r) => r.kind === "approval").length
+  if (unread) out.push(`Approved without reading: ${unread} ${unread === 1 ? "part" : "parts"} (an upgrade moved the approval; \`tbx catalog --basis upgrade --parts\`).`)
   const adapters = rows.filter((r) => r.kind === "adapter" && r.state === "newer")
   if (adapters.length) out.push(`Vendor installers changed: ${adapters.map((r) => (r as { package: string }).package).join(", ")}; re-read them and update the adapters.`)
   return out.join("\n")

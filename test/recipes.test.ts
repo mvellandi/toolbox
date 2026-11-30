@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./fixtures.ts"
+import { approveAll, collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./fixtures.ts"
 import { tbx, tmpDir } from "./helpers.ts"
 
 function setup() {
@@ -25,7 +25,7 @@ function setup() {
     const { $schema: _, ...rest } = raw(rel)
     return rest
   }
-  return { root, up, commit, coll, env, run, ok, json, raw }
+  return { root, up, commit, coll, env, run, ok, json, raw, approve: () => approveAll(coll, "up", up) }
 }
 
 test("import, adapt, move, drop and toolbox edits on a collection", () => {
@@ -88,7 +88,7 @@ test("import, adapt, move, drop and toolbox edits on a collection", () => {
 })
 
 test("import of a whole plugin: each skill and every other entry is a part; built as upstream has it", () => {
-  const { up, root, run, ok, json, raw } = setup()
+  const { up, root, run, ok, json, raw, approve } = setup()
   write(up, {
     "plugins/pl/plugin.json": { $schema: PLUGIN_SCHEMA, name: "pl", version: "1.2.0", description: "A plugin.", license: "MIT", private: true },
     "plugins/pl/LICENSE": "MIT License\n",
@@ -100,6 +100,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   fs.chmodSync(path.join(up, "plugins/pl/scripts/run.mjs"), 0o755)
   git(up, ["add", "-A"])
   git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "plugin"])
+  approve()
 
   assert.match(run(["import", "up", "plugins/pl", "skills/tdd", "--into", "mine"]).stderr, /plugins\/pl is a plugin: import it on its own/)
   assert.match(ok(["import", "up", "plugins/pl", "--into", "mine"]), /^Created plugin mine 1\.2\.0: imported a, b from up at [0-9a-f]{7}\.\n/)
@@ -132,11 +133,16 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   const first = ok(["upgrade", "mine", "--yes"])
   assert.match(first, /Needs review \(applied with --reviewed\):\n {4}mine\/skills\/c/)
   assert.ok(!json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"), "not without review")
+  // A part new upstream needs its own allow in the catalog; the rest is applied.
+  const held = ok(["upgrade", "mine", "--reviewed", "--yes"])
+  assert.match(held, /mine\/skills\/c .*held by the catalog: new upstream: up:plugins\/pl\/skills\/c: listed, not reviewed/)
+  assert.match(held, /mine\/plugin\.json: description from up/)
+  assert.ok(!json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"), "not without an allow")
+  approve()
   const applied = ok(["upgrade", "mine", "--reviewed", "--yes"])
   assert.match(applied, /mine\/skills\/c: added from up [0-9a-f]{7}/)
-  assert.match(applied, /mine\/plugin\.json: description from up/)
   assert.equal(json("plugins/mine/plugin.json").description, "A better plugin.")
-  assert.equal(json("plugins/mine/plugin.json").version, "1.2.1")
+  assert.equal(json("plugins/mine/plugin.json").version, "1.2.2")
   assert.ok(json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"))
   const after = ok(["outdated"])
   assert.match(after, /up to date {3}mine\/skills\/c\t/)
@@ -144,7 +150,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
 })
 
 test("import of a harness plugin: its skills, the folders they link to and license files; harness-only parts are left out", () => {
-  const { up, root, ok, json, raw } = setup()
+  const { up, root, ok, json, raw, approve } = setup()
   write(up, {
     "ext/hp/.claude-plugin/plugin.json": { name: "hp", version: "2.0.0", description: "Harness plugin.", license: "MIT", skills: ["./skills/eng/a"] },
     "ext/hp/.cursor-plugin/plugin.json": { name: "hp" },
@@ -156,6 +162,7 @@ test("import of a harness plugin: its skills, the folders they link to and licen
   })
   git(up, ["add", "-A"])
   git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "hp"])
+  approve()
   const out = ok(["import", "up", "ext/hp", "--into", "hp"])
   assert.match(out, /^Created plugin hp 2\.0\.0: imported a from up/)
   assert.match(out, /Left out, for one harness only: \.claude-plugin, \.cursor-plugin, commands/)
@@ -189,7 +196,8 @@ test("check: a consistent collection passes; misspelled keys, unknown references
   assert.match(r.stdout, /^error: toolboxes\/both\.json: unknown plugin nope$/m)
   assert.match(r.stdout, /^error: toolboxes\/other\.json: name renamed differs from the file name; projects pin the file name$/m)
   assert.match(r.stdout, /^error: servers\/bad\.json: server: unknown or missing type$/m)
-  assert.match(r.stderr, /the collection has 4 error\(s\)/)
+  assert.match(r.stdout, /^error: servers\/bad\.json: not approved: bad: not in the catalog/m)
+  assert.match(r.stderr, /the collection has 5 error\(s\)/)
   const problems = JSON.parse(run(["check", "--json"]).stdout) as Array<{ severity: string }>
-  assert.equal(problems.filter((p) => p.severity === "error").length, 4)
+  assert.equal(problems.filter((p) => p.severity === "error").length, 5)
 })

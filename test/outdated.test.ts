@@ -45,7 +45,7 @@ function sourcedStore({ blobless = false } = {}) {
   files["plugins/p1/recipe.json"] = { parts: ["alpha", "beta", "gamma", "delta-old"].map(part), summaries: { beta: "Beta in a line" } }
   files["sources.json"] = { sources: { up: { url: `file://${upstream}`, license: "MIT" }, never: { url: "https://example.com/never" }, paid: { api: "aiforui", protected: true } } }
   files["servers/tool.json"] = { name: "tool", description: "A pinned stdio server.", server: { type: "stdio", command: "npx", args: ["-y", "@example/tool@1.0.0"] } }
-  files["CATALOG.md"] = `# Catalog\n\n## Test\n\n### Upstream\n\n- **id:** \`up\`\n- **kind:** skills\n- **reviewed:** 2026-11-01 at commit \`${v1.slice(0, 7)}\`\n`
+  files["catalog/up/entry.json"] = { id: "up", title: "Upstream", kind: "skills", locator: { git: `file://${upstream}` }, categories: ["test"], listed: { date: "2026-11-01" }, parts: { "skills/alpha": { review: { date: "2026-11-01", commit: v1 } } } }
   for (const [rel, content] of Object.entries(files)) write(store, { [rel]: typeof content === "string" ? content : JSON.stringify(content, null, 2) })
 
   // Upstream v2: alpha text, beta description, gamma gets a script, delta-old removed, a new skill, license.

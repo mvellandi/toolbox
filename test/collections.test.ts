@@ -6,7 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { GIT_ENV, git, write } from "./fixtures.ts"
-import { storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approved, inputOf, storeFixture, tbx, tmpDir } from "./helpers.ts"
 
 const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
@@ -166,7 +166,18 @@ test("review fixes: import follows the plugin's collection, ambiguous names stop
   write(extra, { "skills/gamma/SKILL.md": "---\nname: gamma\ndescription: Gamma.\n---\n" })
   git(extra, ["add", "-A"])
   execFileSync("git", ["-C", extra, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "v1"], { env: GIT_ENV })
-  assert.match(run(["import", `file://${extra}`, "skills/gamma", "--into", "words", "--in", "personal"]).stderr, /plugin words is in .*, not in .*personal: import into it there/)
+  // Listed in the collection that holds the plugin; listing it in another would split the recipe from its source.
+  write(mine, { "catalog/categories.json": { categories: { writing: { title: "Writing" } } } })
+  assert.equal(run(["catalog", "add", `file://${extra}`, "--category", "writing", "--in", "personal"]).status, 0)
+  run(["catalog", "reviewed", "extra", "skills/gamma"])
+  run(["catalog", "allow", "extra", "skills/gamma"])
+  assert.match(run(["import", `file://${extra}`, "skills/gamma", "--into", "words"]).stderr, /plugin words is in .*, source extra in .*personal: a recipe takes parts from its own collection's sources/)
+  assert.match(run(["catalog", "add", `file://${extra}`, "--category", "writing", "--in", "store"]).stderr, /extra is already in the catalog of .*personal/)
+  fs.rmSync(path.join(mine, "catalog/extra"), { recursive: true })
+  write(mine, { "sources.json": { sources: {} } })
+  assert.equal(run(["catalog", "add", `file://${extra}`, "--category", "writing", "--in", "store"]).status, 0)
+  run(["catalog", "reviewed", "extra", "skills/gamma"])
+  run(["catalog", "allow", "extra", "skills/gamma"])
   const imported = run(["import", `file://${extra}`, "skills/gamma", "--into", "words"])
   assert.equal(imported.status, 0, imported.stderr)
   assert.ok("extra" in (JSON.parse(fs.readFileSync(path.join(shared, "sources.json"), "utf8")) as { sources: object }).sources)
@@ -237,6 +248,12 @@ test("review fixes: a source id that now names another repository is fetched aga
   const recipe = JSON.parse(fs.readFileSync(path.join(store, "plugins/words/recipe.json"), "utf8")) as { parts: Array<Record<string, unknown>> }
   for (const p of recipe.parts) (p.revision = commit, delete p.input, delete p.output)
   write(store, { "sources.json": sources, "plugins/words/recipe.json": recipe })
+  // The catalog approved the old repository's parts: the new one's are refused until approved.
+  const refused = run(["build", "words"])
+  assert.match(refused.stdout, /blocked {2}skills\/edit \(wordsmith\): not approved in the catalog: approved at another input/)
+  const entry = JSON.parse(fs.readFileSync(path.join(store, "catalog/wordsmith/entry.json"), "utf8"))
+  for (const p of ["skills/edit", "skills/speak"]) entry.parts[p] = approved(inputOf(other, commit, p), commit)
+  write(store, { "catalog/wordsmith/entry.json": entry })
   const rebuilt = run(["build", "words"])
   assert.equal(rebuilt.status, 0, rebuilt.stdout + rebuilt.stderr)
   assert.equal(git(path.join(m.env.HOME, ".cache/toolbox-sources/wordsmith.git"), ["config", "--get", "remote.origin.url"]), `file://${other}`)

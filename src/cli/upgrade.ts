@@ -13,10 +13,14 @@ import { describe } from "../curation/build.ts"
 import { EditRefused, sourceHead } from "../curation/edit.ts"
 import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/outdated.ts"
 import { installers, outdatedRows, prefetchFollowed, serverPins } from "../curation/outdated.ts"
+import { entryWrite, withEntries } from "../curation/catalog.ts"
+import { allowOf, authorizeImport, movedApproval, refusalLines, serverInput } from "../curation/gate.ts"
 import { Reviewer } from "../curation/reviewer.ts"
 import type { Verdict } from "../curation/reviewer.ts"
 import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
 import type { Write } from "../curation/settle.ts"
+import type { CatalogEntry } from "../store/catalog-schema.ts"
+import { SERVER_PART } from "../store/catalog-schema.ts"
 import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
@@ -77,7 +81,12 @@ export const update = Command.make(
     ))
 ).pipe(Command.withDescription("Fetch every source and the npm versions of pinned servers, then report what changed (applies nothing)"))
 
-type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & { recommended?: boolean; proposal?: { description: string | null; short: string | null } }
+type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: string })) & {
+  recommended?: boolean
+  proposal?: { description: string | null; short: string | null }
+  /** Why the catalog holds it: the part has no allow (a new part needs `tbx catalog allow`). */
+  held?: string | undefined
+}
 
 /** The id an item has for the reviewer, and in what is printed. */
 const keyOf = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : i.kind === "added" ? `${i.plugin}/${i.to}` : i.kind === "manifest" ? `${i.plugin}/plugin.json` : `${i.plugin}/${i.part}`)
@@ -123,8 +132,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     // Uncommitted changes in what upgrade would change and commit stop it.
     const isGit = yield* fs.exists(path.join(s.root, ".git"))
     const commit = isGit && !noCommit && !preview
-    const dirty = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3))
-    const dirtyTargets = commit ? dirty.filter((f) => tPlugins.some((r) => f.startsWith(`plugins/${r.plugin}/`)) || f.startsWith("servers/")) : []
+    const dirty = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers", "catalog"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3))
+    const dirtyTargets = commit ? dirty.filter((f) => tPlugins.some((r) => f.startsWith(`plugins/${r.plugin}/`)) || f.startsWith("servers/") || f.endsWith("/entry.json")) : []
     if (dirtyTargets.length) {
       return yield* new EditRefused({ reason: `uncommitted changes in what upgrade would change and commit:\n  ${dirtyTargets.join("\n  ")}\nCommit or stash them first (or pass --no-commit).` })
     }
@@ -157,6 +166,28 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       if (Option.isSome(h)) heads.set(id, h.value)
     }
     const partOf = (i: SkillRow) => all.find((r) => r.plugin === i.plugin)!.recipe.parts.find((p) => p.to === i.part)!
+
+    // The catalog: a part moves only when it has an allow (which the upgrade then moves); a new part needs its own allow.
+    const catalog = yield* s.catalog
+    const inputAt = Effect.fnUntraced(function*(source: string, path: string) {
+      const at = heads.get(source)
+      const id = at ? yield* objectId(at.repo, at.head, path) : Option.none<string>()
+      return Option.isSome(id) ? `git:${id.value}` : undefined
+    })
+    for (const i of items) {
+      if (i.kind === "skill" && i.class !== "kept") {
+        // Approved now, or already approved at the new input (read ahead of the upgrade).
+        const p = partOf(i)
+        const now = authorizeImport(catalog, p.source, [{ path: p.path, input: p.input }])
+        if (now.length && authorizeImport(catalog, p.source, [{ path: p.path, input: yield* inputAt(p.source, p.path) }]).length) i.held = refusalLines(p.source, now)[0]
+      } else if (i.kind === "added") {
+        const refused = authorizeImport(catalog, i.source, [{ path: i.path, input: yield* inputAt(i.source, i.path) }])
+        if (refused.length) i.held = `new upstream: ${refusalLines(i.source, refused)[0]}`
+      } else if (i.kind === "server") {
+        const refused = authorizeImport(catalog, i.id, [{ path: SERVER_PART, input: allowOf(catalog, i.id, SERVER_PART)?.input }])
+        if (refused.length) i.held = refusalLines(i.id, refused)[0]
+      }
+    }
     // The files of both versions, so that diffs can be shown (a blobless cache lacks them).
     const diffOf = Effect.fnUntraced(function*(i: SkillRow, file?: string) {
       const part = partOf(i), at = heads.get(i.source)!
@@ -225,7 +256,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     }
 
     const willApply = (i: Item) =>
-      i.kind === "server"
+      i.held !== undefined ? false
+      : i.kind === "server"
         ? i.class === "ready" || (i.class === "review" && reviewed)
         : i.kind === "added" || i.kind === "manifest"
         ? heads.has(i.source) && (reviewed || i.recommended === true)
@@ -239,7 +271,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       const group = items.filter((i) => i.class === c)
       if (!group.length) continue
       yield* Console.log(`\n${groups[c]}:`)
-      for (const i of group) yield* Console.log(`  ${willApply(i) ? "+" : " "} ${title(i)}  ${what(i)}  ${notes(i)}`)
+      for (const i of group) yield* Console.log(`  ${willApply(i) ? "+" : " "} ${title(i)}  ${what(i)}  ${notes(i)}${i.held ? `; held by the catalog: ${i.held}` : ""}`)
     }
     if (diff) {
       for (const i of items) {
@@ -278,6 +310,16 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     const touched = new Set<string>()
     const bumped = new Set<string>()
     const today = new Date().toISOString().slice(0, 10)
+    // Approvals the confirmed upgrade moves (basis: upgrade, unless the new input is the one reviewed).
+    const moved = new Map<string, CatalogEntry>()
+    const unread: Array<string> = []
+    const moveApproval = (id: string, partPath: string, to: { input: string; commit?: string }) => {
+      const entry = moved.get(id) ?? catalog.entries.get(id)?.entry
+      if (!entry || entry.parts[partPath]?.decision?.input === to.input) return
+      const next = movedApproval(entry, partPath, { ...to, date: today })
+      moved.set(id, next)
+      if (next.parts[partPath]?.decision?.basis === "upgrade") unread.push(`${id}:${partPath}`)
+    }
     // A plugin the collection follows: added folders become parts; a new description goes into its plugin.json.
     for (const i of apply) {
       if (i.kind !== "added" && i.kind !== "manifest") continue
@@ -313,6 +355,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         ...(i.proposal?.short && r.recipe.summaries?.[name] !== undefined && { summaries: { ...r.recipe.summaries, [name]: i.proposal.short } })
       }
       next = next.map((x) => (x.plugin === i.plugin ? { ...x, recipe } : x))
+      moveApproval(i.source, partOf(i).path, { input: `git:${tree.value}`, commit: at.head })
       touched.add(i.plugin)
       report.push(i.upstream === "unchanged" ? `${title(i)}: commit ${i.latest} recorded (skill unchanged)` : `${title(i)}: ${i.commit}..${i.latest}`)
       if (i.proposal?.description) report.push(`  new description for ${name} (from the reviewer)`)
@@ -326,7 +369,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         bump: bumped,
         relink: new Set(apply.filter((i): i is SkillRow | AddedRow => i.kind === "skill" || i.kind === "added").map((i) => i.source)),
         fetch: true,
-        collectionRoot: collectionRoot(s)
+        collectionRoot: collectionRoot(s),
+        catalog: withEntries(catalog, moved.values())
       })
       writes.push(...settled.writes)
       for (const c of settled.changed) if (c.parts.length) report.push(`${c.plugin} is now ${c.version}.`)
@@ -340,14 +384,17 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         const from = JSON.stringify(i.arg), to = JSON.stringify(`${i.package}@${i.latest}`)
         const out = text.split(from).length === 2 ? text.replace(from, to) : jsonText(JSON.parse(text.replaceAll(from, to)))
         writes.push({ path: `servers/${f}`, data: out })
+        moveApproval(i.id, SERVER_PART, { input: serverInput(JSON.parse(out) as { server: unknown; env?: unknown }) })
         report.push(`${title(i)}: ${i.package} ${i.pinned}..${i.latest}`)
       }
     }
+    writes.push(...[...moved.values()].map(entryWrite))
     yield* applyWrites(s.root, writes)
     yield* Console.log(`\n${report.join("\n")}`)
+    if (unread.length) yield* Console.log(`\nApproved without reading (the approval moved with this upgrade; \`tbx outdated\` lists them until a review):\n  ${unread.join("\n  ")}`)
 
     if (commit) {
-      const changed = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3)).filter((f) => !dirty.includes(f))
+      const changed = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers", "catalog"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3)).filter((f) => !dirty.includes(f))
       if (changed.length) {
         const lines = report.filter((l) => !l.startsWith("  ") && !l.includes(" is now "))
         yield* git.run(s.root, ["add", "-A", "--", ...changed])

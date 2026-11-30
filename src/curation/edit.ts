@@ -7,7 +7,7 @@ import { loadAdapter } from "../acquisition/adapter.ts"
 import { cacheDir } from "../acquisition/cache.ts"
 import type { Folder } from "../acquisition/folder.ts"
 import { readFolder } from "../acquisition/folder.ts"
-import { clone, fetchBranches, objectId, originIs, resolveCommit } from "../acquisition/git.ts"
+import { clone, fetchBranches, fetchObjects, objectId, originIs, resolveCommit } from "../acquisition/git.ts"
 import { fetchVendor } from "../acquisition/vendor.ts"
 import type { Follows, PluginRecipe, Recipe, RecipePart } from "../store/recipe.ts"
 import { inspect, pluginParts, subfolder } from "../packages/inspect.ts"
@@ -17,6 +17,7 @@ import { lastSegment, placements } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
 import type { Write } from "./settle.ts"
 import { json, settle } from "./settle.ts"
+import { allowOf, authorizeImport, refusalLines } from "./gate.ts"
 import { withSchema } from "../store/schema.ts"
 
 export class EditRefused extends Schema.TaggedError<EditRefused>()("EditRefused", { reason: Schema.String }) {
@@ -106,8 +107,29 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
   const all = yield* store.recipes
   const existing = all.find((r) => r.plugin === a.into)
   if (!existing && (yield* store.pluginNames).includes(a.into)) return yield* refuse(`${a.into} is an authored plugin (no recipe.json); import into another plugin`)
+  // The gate first: an entry missing from this collection's catalog, or denied, is refused before any fetch.
+  const catalog = yield* store.catalog
+  const whole = authorizeImport(catalog, a.source, [])
+  if (whole.length) return yield* refuse(`${a.source} cannot be imported: ${whole[0]!.reason}`)
   const { repo, head, api } = yield* sourceHead(a.source, a.fetch)
   const date = yield* today
+
+  /** The revision a part is taken at: the head when its input there is the approved one, else the approved commit (docs/design/catalog-listing.md). */
+  const takeAt = Effect.fnUntraced(function*(path: string, headId: string) {
+    const atHead = { revision: head, input: `git:${headId}` }
+    const allow = allowOf(catalog, a.source, path)
+    if (!allow?.commit || allow.input === atHead.input || allow.commit === head) return atHead
+    let c = yield* resolveCommit(repo, allow.commit)
+    if (Option.isNone(c) && a.fetch && !api) {
+      yield* fetchObjects(repo, [allow.commit]).pipe(Effect.ignore)
+      c = yield* resolveCommit(repo, allow.commit)
+    }
+    if (Option.isNone(c)) return atHead
+    const id = yield* objectId(repo, c.value, path)
+    return Option.isSome(id) && `git:${id.value}` === allow.input ? { revision: c.value, input: allow.input } : atHead
+  })
+  const readAt = (revision: string, up: string) =>
+    readFolder(repo, revision, up, { fetch: a.fetch && !api }).pipe(Effect.catchTag("FolderUnreadable", (e) => Effect.fail(refuse(`${up}: ${e.reason}`))))
 
   const skillParts = (r: PluginRecipe) => r.recipe.parts.filter((p) => p.to.startsWith("skills/"))
   const taken = new Set(existing ? skillParts(existing).map((p) => lastSegment(p.to)) : [])
@@ -119,13 +141,13 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
   let newManifest: Record<string, unknown> | undefined
   let follows: Follows | undefined
   const leftOut: Array<string> = []
-  const addSkill = (up: string, local: string, tree: string, folder: Folder, problems: Array<string>) => {
+  const addSkill = (up: string, local: string, at: { revision: string; input: string }, folder: Folder, problems: Array<string>) => {
     if (!NAME_RE.test(local)) problems.push(`invalid skill name ${local}${a.paths.length === 1 ? "; use --as" : ""}`)
     if (taken.has(local)) problems.push(`${a.into} already has a skill ${local} (use \`tbx upgrade ${a.into}\`)`)
     if (existing?.recipe.parts.some((x) => x.source === a.source && x.path === up)) problems.push(`already imported into ${a.into}`)
     if (elsewhere.has(local)) warnings.push(`plugin ${elsewhere.get(local)} also has a skill ${local}; consider --as`)
     taken.add(local)
-    added.push({ source: a.source, path: up, to: `skills/${local}`, revision: head, input: `git:${tree}`, importedAt: date })
+    added.push({ source: a.source, path: up, to: `skills/${local}`, revision: at.revision, input: at.input, importedAt: date })
     folders.push({ local, folder })
   }
   const idOf = Effect.fnUntraced(function*(p: string) {
@@ -134,20 +156,21 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
   for (const p of a.paths) {
     const up = upstreamPath(p)
     if (!up) return yield* refuse(`invalid upstream path: ${p}`)
-    const read = yield* readFolder(repo, head, up, { fetch: a.fetch && !api }).pipe(Effect.catchTag("FolderUnreadable", (e) => Effect.fail(refuse(`${up}: ${e.reason}`))))
+    const read = yield* readAt(head, up)
     const pkg = inspect(read.folder, { name: lastSegment(up) })
-    const problems = errors(pkg.problems).map((x) => `${x.path ? `${x.path}: ` : ""}${x.message}`)
-    warnings.push(...pkgWarnings(pkg.problems).map((x) => `${up}${x.path ? `/${x.path}` : ""}: ${x.message}`))
     if (pkg._tag === "AgentPlugin" || pkg._tag === "HarnessPlugin") {
       // A plugin, imported whole: each skill is a part, and so is every other entry it takes; the recipe follows the folder.
+      const problems = errors(pkg.problems).map((x) => `${x.path ? `${x.path}: ` : ""}${x.message}`)
+      warnings.push(...pkgWarnings(pkg.problems).map((x) => `${up}${x.path ? `/${x.path}` : ""}: ${x.message}`))
       if (a.paths.length > 1 || existing || Option.isSome(a.as)) return yield* refuse(`${up} is a plugin: import it on its own, into a new plugin, without --as`)
       if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
       const others = pluginParts(pkg).filter((x) => !x.to.startsWith("skills/")).map((x) => x.to)
       for (const x of pluginParts(pkg)) {
-        const id = yield* idOf(`${up}/${x.path}`)
-        if (!x.to.startsWith("skills/")) added.push({ source: a.source, path: `${up}/${x.path}`, to: x.to, revision: head, input: `git:${id}`, importedAt: date })
+        const path = `${up}/${x.path}`
+        const at = yield* takeAt(path, yield* idOf(path))
+        if (!x.to.startsWith("skills/")) added.push({ source: a.source, path, to: x.to, revision: at.revision, input: at.input, importedAt: date })
         else {
-          addSkill(`${up}/${x.path}`, lastSegment(x.to), id, subfolder(read.folder, x.path), problems)
+          addSkill(path, lastSegment(x.to), at, at.revision === head ? subfolder(read.folder, x.path) : (yield* readAt(at.revision, path)).folder, problems)
           if (x.path.split("/").length > 2 && others.length) warnings.push(`${x.path} moves up to ${x.to}: links from it to ${others.join(", ")} may need one \`../\` less`)
         }
       }
@@ -157,11 +180,24 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
       newManifest = { $schema: PLUGIN_SCHEMA, name: a.into, version: typeof m.version === "string" ? m.version : "0.1.0", ...Object.fromEntries(keep.map((k) => [k, m[k]])) }
       follows = { source: a.source, path: up, revision: head }
       if (pkg._tag === "HarnessPlugin") leftOut.push(...pkg.harnessOnly)
-    } else if (pkg._tag === "Skill") {
-      addSkill(up, Option.getOrElse(a.as, () => lastSegment(up)), read.tree, read.folder, problems)
-    } else problems.push("not a skill folder (no SKILL.md) or a plugin folder (no plugin manifest)")
+      if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
+      continue
+    }
+    // A skill: checked as it is at the revision taken.
+    const at = yield* takeAt(up, read.tree)
+    const got = at.revision === head ? read : yield* readAt(at.revision, up)
+    const skill = at.revision === head ? pkg : inspect(got.folder, { name: lastSegment(up) })
+    const problems = errors(skill.problems).map((x) => `${x.path ? `${x.path}: ` : ""}${x.message}`)
+    warnings.push(...pkgWarnings(skill.problems).map((x) => `${up}${x.path ? `/${x.path}` : ""}: ${x.message}`))
+    if (skill._tag === "Skill") addSkill(up, Option.getOrElse(a.as, () => lastSegment(up)), at, got.folder, problems)
+    else problems.push("not a skill folder (no SKILL.md) or a plugin folder (no plugin manifest)")
     if (problems.length) return yield* refuse(`${up}: ${problems.join("; ")}`)
   }
+
+  // Every part taken needs an allow at exactly its input.
+  const refused = authorizeImport(catalog, a.source, added.map((p) => ({ path: p.path, input: p.input })))
+  if (refused.length) return yield* refuse(`nothing imported: the catalog does not approve what would be taken\n  ${refusalLines(a.source, refused).join("\n  ")}`)
+  const behind = added.some((p) => p.revision !== head)
 
   const created = !existing
   // A new plugin's manifest: an imported plugin's own (named as in the collection), or a new one.
@@ -177,7 +213,8 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     bump: created ? new Set() : new Set([a.into]),
     relink: new Set([a.source]),
     fetch: a.fetch,
-    collectionRoot: collectionRoot(store)
+    collectionRoot: collectionRoot(store),
+    catalog
   })
   const writes: Array<Write> = created ? [{ path: `plugins/${a.into}/plugin.json`, data: manifest }, ...settled.writes] : [...settled.writes]
 
@@ -188,6 +225,7 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     version: settled.changed.find((c) => c.plugin === a.into)?.version ?? "0.1.0",
     locals: folders.map((f) => f.local),
     head,
+    behind,
     relinked: settled.changed.filter((c) => c.plugin !== a.into),
     dangling,
     warnings,
@@ -207,7 +245,7 @@ export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: bo
   if (!all.some((r) => r.plugin === plugin)) {
     return yield* refuse((yield* store.pluginNames).includes(plugin) ? `${plugin} is authored (no recipe.json); nothing to adapt` : `unknown plugin: ${plugin}`)
   }
-  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: collectionRoot(store) })
+  const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: collectionRoot(store), catalog: yield* store.catalog })
   const c = settled.changed.find((x) => x.plugin === plugin)
   return { parts: c?.parts ?? [], version: c?.version, users: yield* toolboxesWith(plugin), writes: c?.parts.length ? settled.writes : [] }
 })
@@ -261,7 +299,7 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
   next = replaceRecipe(next, { plugin: into, recipe: dstRecipe, manifest: dstManifest })
   const touched = new Set([into, ...(emptied ? [] : [from])])
   const bump = new Set([...(created ? [] : [into]), ...(emptied ? [] : [from])])
-  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch, collectionRoot: collectionRoot(store) })
+  const settled = yield* settle(next, { sources: yield* store.sources, touched, bump, relink: new Set(moving.map((p) => p.source)), fetch, collectionRoot: collectionRoot(store), catalog: yield* store.catalog })
 
   // Toolboxes keep every skill: the target joins each toolbox that has the source plugin.
   const writes: Array<Write> = [...(created ? [{ path: `plugins/${into}/plugin.json`, data: dstManifest }] : []), ...settled.writes]
@@ -305,7 +343,8 @@ export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: Re
     bump: new Set([plugin]),
     relink: new Set(dropped.map((p) => p.source)),
     fetch,
-    collectionRoot: collectionRoot(store)
+    collectionRoot: collectionRoot(store),
+    catalog: yield* store.catalog
   })
   // Mentions left in the built plugins (links or backticked names); they stay as they are.
   const mentions = new Set<string>()

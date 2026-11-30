@@ -12,6 +12,8 @@ import path from "node:path"
 import { Config, Console, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
+import { entryWrite } from "../curation/catalog.ts"
+import { serverInput } from "../curation/gate.ts"
 import { harnessEntries, onPath, userRecordFile, versionChecks, installedVersion } from "../harness/detect.ts"
 import type { Op } from "../installation/journal.ts"
 import { applyOps } from "../installation/journal.ts"
@@ -19,6 +21,7 @@ import { toolboxList } from "../installation/pin.ts"
 import { kimiTrustFile, PlanRefused } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
+import { SERVER_PART } from "../store/catalog-schema.ts"
 import { Store } from "../store/store.ts"
 
 const VERIFY_GAPS: Record<string, Array<string>> = { claude: ["word-count"], codex: ["demo-tools-info"], kimi: ["demo-tools-info"] }
@@ -229,7 +232,16 @@ export const verify = Command.make(
       const extra: Array<string> = []
       if (fs.existsSync(portFile)) {
         fs.mkdirSync(path.join(collection, "servers"), { recursive: true })
-        fs.writeFileSync(path.join(collection, "servers", "slow-test.json"), JSON.stringify({ name: "slow-test", description: "Slow test server of tbx verify.", server: { type: "streamable-http", url: `http://127.0.0.1:${fs.readFileSync(portFile, "utf8").trim()}/mcp` } }))
+        const def = { name: "slow-test", description: "Slow test server of tbx verify.", server: { type: "streamable-http", url: `http://127.0.0.1:${fs.readFileSync(portFile, "utf8").trim()}/mcp` } }
+        fs.writeFileSync(path.join(collection, "servers", "slow-test.json"), JSON.stringify(def))
+        // tbx's own test server, approved in the throwaway copy's catalog (the import gate covers project servers).
+        const input = serverInput(def), date = new Date().toISOString().slice(0, 10)
+        const entry = entryWrite({
+          id: "slow-test", title: "Slow test server", kind: "mcp-server", locator: { remote: def.server.url }, install: "project", categories: [], listed: { date },
+          parts: { [SERVER_PART]: { review: { date, input }, decision: { state: "allow", input, date, basis: "review" } } }
+        })
+        fs.mkdirSync(path.join(collection, "catalog", "slow-test"), { recursive: true })
+        fs.writeFileSync(path.join(collection, entry.path), entry.data as string)
         extra.push("slow-test")
       }
       // Agents in the throwaway projects run `tbx report`: it reads this collection.

@@ -86,7 +86,7 @@ export const copyCollection = Effect.fnUntraced(function*(url: string, repo: str
   const { $schema: _s, id: _i, from: _f, ...rest } = meta
   const header = withSchema("collection", { ...rest, format: COLLECTION_FORMAT, id, from: { url, commit: head } })
   const entries: Array<Entry> = [
-    ...read.folder.filter((e) => e.path !== COLLECTION_FILE && !e.path.startsWith("adapters/")),
+    ...read.folder.filter((e) => e.path !== COLLECTION_FILE && !e.path.startsWith("adapters/")).map(publisherDecisions),
     { path: COLLECTION_FILE, mode: "file", data: new TextEncoder().encode(json(header)) }
   ]
   for (const e of entries) {
@@ -121,6 +121,30 @@ export const copyCollection = Effect.fnUntraced(function*(url: string, repo: str
   } satisfies CollectionCopy
 })
 
+/**
+ * A copied collection's catalog keeps the publisher's judgments, but not its approvals: each
+ * decision becomes `pending`, with the publisher's kept as `publisher` (`tbx catalog allow
+ * --publisher` accepts them). An entry that does not decode is copied as it is: `tbx check` names it.
+ */
+const publisherDecisions = (e: Entry): Entry => {
+  if (!/^catalog\/[^/]+\/entry\.json$/.test(e.path)) return e
+  let entry: { parts?: Record<string, { decision?: Record<string, unknown> }> }
+  try {
+    entry = JSON.parse(new TextDecoder().decode(e.data)) as typeof entry
+  } catch {
+    return e
+  }
+  if (!entry.parts || typeof entry.parts !== "object") return e
+  const date = new Date().toISOString().slice(0, 10)
+  for (const part of Object.values(entry.parts)) {
+    const d = part?.decision
+    if (!d || typeof d !== "object") continue
+    const { publisher: _, basis: _b, ...was } = d
+    part.decision = { state: "pending", date, publisher: { state: was.state, ...(was.input !== undefined && { input: was.input }), ...(was.commit !== undefined && { commit: was.commit }), ...(was.date !== undefined && { date: was.date }) } }
+  }
+  return { ...e, data: new TextEncoder().encode(json(entry)) }
+}
+
 // ---------- a source ----------
 
 /** The source id for `url`: an existing source with that URL, else the repository's name (owner-name on a clash). */
@@ -148,12 +172,12 @@ const LICENSES: ReadonlyArray<readonly [string, (t: string) => boolean]> = [
 ]
 
 /** The license and where it was read: a root license file recognized by its text, else a plugin manifest's `license`. */
-export const detectLicense = Effect.fnUntraced(function*(repo: string, head: string, files: ReadonlyArray<string>) {
-  // One file: its blob, downloaded when the blobless clone lacks it.
+export const detectLicense = Effect.fnUntraced(function*(repo: string, head: string, files: ReadonlyArray<string>, fetch = true) {
+  // One file: its blob, downloaded when the blobless clone lacks it (unless offline).
   const text = Effect.fnUntraced(function*(p: string) {
     const id = yield* objectId(repo, head, p)
     if (Option.isNone(id)) return ""
-    if (!(yield* objectExists(repo, id.value))) yield* fetchObjects(repo, [id.value]).pipe(Effect.ignore)
+    if (fetch && !(yield* objectExists(repo, id.value))) yield* fetchObjects(repo, [id.value]).pipe(Effect.ignore)
     return Option.getOrElse(yield* fileAt(repo, head, p), () => "")
   })
   for (const f of files.filter((f) => /^(LICEN[CS]E|COPYING)(\.(md|txt))?$/i.test(f))) {
@@ -185,24 +209,5 @@ export const defaultInto = (id: string, paths: ReadonlyArray<string>, files: Rea
   }
   return id
 }
-
-/** A catalog entry for a source imported before it was reviewed. */
-export const catalogStub = (o: { id: string; url: string; head: string; license: Option.Option<{ license: string; from: string }>; found: string; date: string }) =>
-  [
-    `### ${o.id}`,
-    "",
-    `- **id:** \`${o.id}\``,
-    `- **url:** ${o.url}`,
-    "- **kind:** skills",
-    `- **license:** ${Option.match(o.license, { onNone: () => "unknown", onSome: (l) => `${l.license} (from ${l.from})` })}`,
-    "- **verdict:** pending",
-    `- **reviewed:** not yet; imported ${o.date} at commit \`${o.head.slice(0, 7)}\``,
-    `- **summary:** Imported with \`tbx import\`, not reviewed yet. Found: ${o.found}.`,
-    ""
-  ].join("\n")
-
-/** Appends the stub under a "Pending review" heading at the end of CATALOG.md. */
-export const withStub = (catalog: string, stub: string) =>
-  `${catalog.replace(/\s*$/, "\n")}${/^## Pending review$/m.test(catalog) ? "" : "\n## Pending review\n"}\n${stub}`
 
 export { listFiles }

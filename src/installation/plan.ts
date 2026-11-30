@@ -13,6 +13,9 @@ import { parse as parseToml } from "smol-toml"
 import type { Entry, Folder } from "../acquisition/folder.ts"
 import { digest } from "../acquisition/folder.ts"
 import { toolboxContents } from "../curation/contents.ts"
+import { authorizeImport, refusalLines, serverInput } from "../curation/gate.ts"
+import type { Catalog } from "../store/catalog-schema.ts"
+import { SERVER_PART } from "../store/catalog-schema.ts"
 import type { Concrete, Declared, Owner } from "../harness/mcp.ts"
 import { claudeEntry, codexEntry, concreteServer, ENV_REF, kimiDisabled, kimiEntry, serverProblem, setTomlBlock, TOML_MARKERS } from "../harness/mcp.ts"
 import { NAME_RE } from "../packages/formats.ts"
@@ -130,7 +133,7 @@ export const loadPlugin = (name: string, dir: string, warnings: Array<string>): 
 // ---------- project servers ----------
 
 /** servers/<id>.json, checked; secrets only as ${env:NAME}, every NAME declared in "env". */
-const loadServer = (root: string, id: string, catalog: string | undefined): { def: Record<string, unknown>; server: Declared; env: Record<string, string> } | PlanRefused => {
+const loadServer = (root: string, id: string, catalog: Catalog): { def: Record<string, unknown>; server: Declared; env: Record<string, string> } | PlanRefused => {
   const file = path.join(root, "servers", `${id}.json`)
   if (!NAME_RE.test(id) || !fs.existsSync(file)) return refuse(`unknown MCP server: ${id} (see \`tbx mcp list\`)`)
   const def = readJsonFile(file, `servers/${id}.json`)
@@ -153,14 +156,9 @@ const loadServer = (root: string, id: string, catalog: string | undefined): { de
   }
   if (typeof s.command === "string" && s.command.startsWith("./")) errors.push("a project server cannot use a relative command")
   if (errors.length) return refuse(`servers/${id}.json:\n  ${errors.join("\n  ")}`)
-  // A collection with a catalog reviews a project server before projects may use it.
-  if (catalog !== undefined) {
-    const entry = catalog.split(/^### /m).find((e) => e.includes(`- **id:** \`${id}\``))
-    const field = (k: string) => entry?.match(new RegExp(`^- \\*\\*${k}:\\*\\* (\\S+)`, "m"))?.[1]
-    if (!entry) return refuse(`${id} has no CATALOG.md entry; review it first`)
-    if (field("install") !== "project") return refuse(`${id}: the catalog entry must have \`install: project\``)
-    if (field("verdict") === "skip") return refuse(`${id}: the catalog verdict is skip`)
-  }
+  // The import gate: the catalog of the collection that defines it allows exactly this definition.
+  const refused = authorizeImport(catalog, id, [{ path: SERVER_PART, input: serverInput({ server: def.server, env: def.env }) }])
+  if (refused.length) return refuse(`MCP server ${id} is not approved in its collection's catalog:\n  ${refusalLines(id, refused).join("\n  ")}`)
   return { def, server: s, env: declared }
 }
 
@@ -401,7 +399,7 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const pending: Record<string, Array<string>> = {}
   for (const id of want.servers) {
     const holder = Option.getOrElse(yield* store.memberOf("server", id), () => store)
-    const d = loadServer(holder.root, id, Option.getOrUndefined(yield* holder.catalog))
+    const d = loadServer(holder.root, id, yield* holder.catalog)
     if (d instanceof PlanRefused) return yield* fail(d)
     const approved = yield* approvedIn(holder)
     if (approved && !approved(id, serverDigest({ server: d.def.server, env: d.def.env }))) {

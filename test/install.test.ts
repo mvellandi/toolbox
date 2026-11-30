@@ -6,15 +6,16 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { write } from "./fixtures.ts"
-import { storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approved, serverInput, storeFixture, tbx, tmpDir } from "./helpers.ts"
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", GIT_CONFIG_NOSYSTEM: "1" }
 
 /** A collection with a project server ("docs", optional token) reviewed for projects. */
 function store() {
   return storeFixture((files) => {
-    files["servers/docs.json"] = { name: "docs", description: "Docs server.", server: { type: "streamable-http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" } }, env: { DOCS_TOKEN: "optional" } }
-    files["CATALOG.md"] = `${files["CATALOG.md"]}\n### Docs\n\n- **id:** \`docs\`\n- **kind:** mcp\n- **install:** project\n- **summary:** Docs.\n`
+    const docs = { name: "docs", description: "Docs server.", server: { type: "streamable-http", url: "https://docs.example/mcp", headers: { Authorization: "Bearer ${env:DOCS_TOKEN}" } }, env: { DOCS_TOKEN: "optional" } }
+    files["servers/docs.json"] = docs
+    files["catalog/docs/entry.json"] = { id: "docs", title: "Docs", kind: "mcp-server", locator: { remote: "https://docs.example/mcp" }, install: "project", categories: ["tools"], listed: { date: "2026-11-01" }, parts: { server: approved(serverInput(docs), undefined) } }
   }, "tbx-install-store-").store
 }
 

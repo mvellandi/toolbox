@@ -15,7 +15,8 @@ description: Organize the user's tbx collections (sources, recipes, plugins and 
 
 ## The model
 
-- A **collection** is a git repository with `toolbox-collection.json`, `sources.json`, `toolboxes/`, `plugins/`, `servers/` and `CATALOG.md`.
+- A **collection** is a git repository with `toolbox-collection.json`, `sources.json`, `toolboxes/`, `plugins/`, `servers/` and `catalog/`.
+- The **catalog** (`catalog/<id>/entry.json`, `review.md`, `upstream.json`) lists sources and judges them per **part** (a skill folder, each part of a plugin, `server` for an MCP server). A part is `listed`, `read` (a review record) or `tried`, and its decision is `pending`, `allow` or `deny`. Nothing is imported, built or installed as a project server without an `allow` at exactly its input, in the catalog of the collection that holds it.
 - A **source** is an upstream repository, or a paid vendor reached through an adapter. Its **access** is `public` (anyone can fetch it), `premium` (needs the user's own token) or `private` (the owner's alone).
 - A **plugin** is built from a **recipe** (`plugins/<name>/recipe.json`): parts taken from sources at a pinned revision, plus declarative adjustments (`descriptions`, `summaries`, `names`). Nothing upstream is edited in place; a skill that needs real changes is forked into the user's own repository and imported from there.
 - A **toolbox** (`toolboxes/<name>.json`) is a named list of plugins with a description. Projects install toolboxes, not plugins.
@@ -25,16 +26,17 @@ description: Organize the user's tbx collections (sources, recipes, plugins and 
 
 | Task | Command |
 |---|---|
-| What exists | `tbx list --json`; `tbx skills --toolbox <t> --json` (skills with summaries); `tbx catalog <words> --json` (reviewed sources, including what was not imported) |
-| Add skills from a known source | `tbx import <source> <path>... --into <plugin>` (`--as` renames the one skill) |
-| Add a new source | `tbx import <git-url> <path>...` (adds the source and a catalog stub to fill in), or `tbx source add <id> --url ...` (`--api <adapter>` for a paid one) |
+| What exists | `tbx list --json`; `tbx skills --toolbox <t> --json` (skills with summaries); `tbx catalog <words> --json` (cataloged sources and their parts, including what was not imported; `--depth`, `--decision`, `--taken` and more filter) |
+| List a new source | `tbx catalog add <git-url> --category <slug> [--path <folder>] [--note <why>]` (fetches, records facts, adds it to `sources.json`; approves nothing). A paid source's entry is written by hand, then `tbx source add <id> --api <adapter>` |
+| Review parts | read them, write `catalog/<id>/review.md` in your own words (never quote a premium source), then `tbx catalog reviewed <id> <path>...`; the user decides: `tbx catalog allow <id> <path>...` or `tbx catalog deny` |
+| Add skills from a cataloged source | `tbx import <source> <path>... --into <plugin>` (`--as` renames the one skill); refused unless every part taken is allowed |
 | Split or regroup a plugin | `tbx move <plugin> <skill>... --into <plugin>` (creates the target when new; same collection only) |
 | Remove skills | `tbx drop <plugin> <skill>...` |
 | Rename a skill | change the last segment of the part's `to` in the recipe, then `tbx adapt <plugin>` |
 | Reword a skill's description or summary | set it under `descriptions` or `summaries` in the recipe, then `tbx adapt <plugin>` |
 | New toolbox | `tbx create <toolbox> --plugins a,b --description "..."` |
 | Change a toolbox | `tbx add-plugin` / `tbx remove-plugin <toolbox> <plugin>`; its description is edited in `toolboxes/<name>.json` |
-| Upstream changes | `tbx update` (fetch, report), `tbx outdated --json`, then `tbx upgrade --preview`; apply with `tbx upgrade --yes` after the user approved (it commits; `--no-commit` leaves the changes) |
+| Upstream changes | `tbx update` (fetch, report), `tbx outdated --json`, then `tbx upgrade --preview`; apply with `tbx upgrade --yes` after the user approved (it commits; `--no-commit` leaves the changes). An applied upgrade moves the part's approval without a review ("Approved without reading" in `tbx outdated`); a part new upstream waits for `tbx catalog allow` |
 | MCP servers | `tbx mcp list`, `tbx mcp add` |
 
 Each command's details are in `tbx <command> --help`. Read it before a command you have not run in this session.
@@ -47,6 +49,7 @@ Each command's details are in `tbx <command> --help`. Read it before a command y
 - **Toolbox size.** `tbx list` shows the description characters of each toolbox and flags one too big to combine with another. Prefer smaller toolboxes that combine.
 - **Plugins in no toolbox** are reported by `tbx list`: add each to a toolbox or drop it.
 - **Ask first** before dropping skills the user did not name, removing a source, or upgrading what needs review.
+- **Approvals are the user's.** You may record that you read a part (`tbx catalog reviewed`); run `tbx catalog allow` or `deny` only when the user decided.
 
 ## Finish
 

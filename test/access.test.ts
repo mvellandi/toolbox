@@ -7,8 +7,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { builtLinks } from "../src/curation/adjust.ts"
-import { GIT_ENV, write } from "./fixtures.ts"
-import { storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approveAll, GIT_ENV, write } from "./fixtures.ts"
+import { approved, inputOf, storeFixture, tbx, tmpDir } from "./helpers.ts"
 
 const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 const NEVER = "0".repeat(40)
@@ -37,11 +37,14 @@ function machine(prefix: string) {
  * only private ones; `paid` only premium ones. The toolbox `daily` has them all and `words`.
  */
 function collection() {
-  const { store } = storeFixture(undefined, "tbx-access-store-")
+  const { store, up } = storeFixture(undefined, "tbx-access-store-")
   const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, unknown> }
   const wordsmith = JSON.parse(fs.readFileSync(path.join(store, "plugins/words/recipe.json"), "utf8")) as { parts: Array<{ revision: string }> }
   const commit = wordsmith.parts[0]!.revision
+  const entry = JSON.parse(fs.readFileSync(path.join(store, "catalog/wordsmith/entry.json"), "utf8")) as { parts: Record<string, object> }
+  entry.parts["skills/rhyme"] = { ...entry.parts["skills/rhyme"], ...approved(inputOf(up, commit, "skills/rhyme"), commit) }
   write(store, {
+    "catalog/wordsmith/entry.json": entry,
     "sources.json": { sources: { ...sources.sources, diary: { url: "https://git.example/diary.git", access: "private" }, vendor: { api: "vendor", license: "proprietary" } } },
     "adapters/vendor.json": {
       format: 1, id: "vendor", vendor: { name: "Vendor", home: "https://vendor.example" },
@@ -161,6 +164,7 @@ test("access: a plugin whose remaining skills link to a part left out is not ins
   const commit = execFileSync("git", ["-C", diary, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
   const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, Record<string, unknown>> }
   sources.sources.diary = { url: `file://${diary}`, access: "private" }
+  approveAll(store, "diary", diary)
   write(store, {
     "sources.json": sources,
     "plugins/journal/recipe.json": { parts: [
@@ -195,6 +199,7 @@ test("access: a cached plugin is checked again when a skill it links to in anoth
   const commit = execFileSync("git", ["-C", diary, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
   const sources = JSON.parse(fs.readFileSync(path.join(store, "sources.json"), "utf8")) as { sources: Record<string, Record<string, unknown>> }
   sources.sources.diary = { url: `file://${diary}`, access: "private" }
+  approveAll(store, "diary", diary)
   const weekly = (revision: string) => ({ parts: [{ source: "diary", path: "skills/week", to: "skills/week", revision }] })
   write(store, {
     "sources.json": sources,

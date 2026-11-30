@@ -17,7 +17,7 @@ import type { PluginRecipe } from "../store/recipe.ts"
 import type { UpstreamPart } from "../store/schema.ts"
 import { frontmatter } from "../store/frontmatter.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { catalogFacts } from "./catalog.ts"
+import type { CatalogRecord } from "../store/catalog-schema.ts"
 
 const short = (sha: string) => sha.slice(0, 7)
 const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1)
@@ -60,7 +60,7 @@ export interface CatalogRow {
   readonly reviewed?: string
   readonly latest?: string
   readonly scope?: string
-  readonly state: "no-entry" | "no-commit" | "no-base" | "current" | "unchanged" | "newer"
+  readonly state: "no-entry" | "no-commit" | "no-base" | "unknown" | "current" | "unchanged" | "newer"
   readonly added?: ReadonlyArray<string>
   readonly removed?: ReadonlyArray<string>
   readonly changed?: ReadonlyArray<string>
@@ -106,7 +106,18 @@ export interface FollowRow {
   readonly path: string
   readonly state: "not-in-cache" | "gone" | "not-a-plugin"
 }
-export type Row = SkillRow | SourceRow | ServerRow | CatalogRow | AdapterRow | AddedRow | ManifestRow | FollowRow
+/** A part whose approval an upgrade moved past an input nobody read (`basis: upgrade`). */
+export interface ApprovalRow {
+  readonly kind: "approval"
+  readonly source: string
+  readonly path: string
+  /** When it was last reviewed, and at which commit; absent when never. */
+  readonly reviewed?: string
+  readonly reviewedCommit?: string
+  readonly approved: string
+  readonly approvedCommit?: string
+}
+export type Row = SkillRow | SourceRow | ServerRow | CatalogRow | AdapterRow | AddedRow | ManifestRow | FollowRow | ApprovalRow
 
 const upstreamState = Effect.fnUntraced(function*(repo: string, part: UpstreamPart, head: string) {
   if (part.commit === head) return "current" as const
@@ -156,14 +167,22 @@ const partStatus = Effect.fnUntraced(function*(repo: string, head: string, plugi
   } satisfies SkillRow
 })
 
-/** The catalog describes a source at its reviewed commit: what changed upstream since then. */
-const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, head: string, catalog: string) {
+/** The commit an entry was last looked at: its listing (upstream.json), else its newest review. */
+const lookedAt = (r: CatalogRecord | undefined) => {
+  if (r?.upstream) return r.upstream.observed.commit
+  const reviews = Object.values(r?.entry.parts ?? {}).flatMap((p) => (p.review?.commit ? [p.review] : [])).sort((a, b) => (a.date < b.date ? 1 : -1))
+  return reviews[0]?.commit
+}
+
+/** The catalog describes a source at a commit: what changed upstream since then. */
+const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, head: string, record: CatalogRecord | undefined) {
   const row = { kind: "catalog" as const, source: id }
-  const entry = catalogFacts(catalog, id)
-  if (!entry) return { ...row, state: "no-entry" } satisfies CatalogRow
-  if (!entry.reviewedCommit) return { ...row, state: "no-commit" } satisfies CatalogRow
-  const base = yield* resolveCommit(repo, entry.reviewedCommit)
-  if (Option.isNone(base)) return { ...row, reviewed: entry.reviewedCommit, state: "no-base" } satisfies CatalogRow
+  if (!record) return { ...row, state: "no-entry" } satisfies CatalogRow
+  const commit = lookedAt(record)
+  if (!commit) return { ...row, state: "no-commit" } satisfies CatalogRow
+  const entry = { scope: "git" in record.entry.locator ? record.entry.locator.scope : undefined }
+  const base = yield* resolveCommit(repo, commit)
+  if (Option.isNone(base)) return { ...row, reviewed: short(commit), state: "no-base" } satisfies CatalogRow
   const at = { ...row, reviewed: short(base.value), latest: short(head) }
   if (base.value === head) return { ...at, state: "current" } satisfies CatalogRow
   const scope = entry.scope
@@ -172,7 +191,10 @@ const catalogFreshness = Effect.fnUntraced(function*(id: string, repo: string, h
   const skillDirs = (files: ReadonlyArray<string>) => new Set(files.filter((f) => inScope(f) && /(^|\/)SKILL\.md$/.test(f)).map(dirname))
   const before = skillDirs(yield* listFiles(repo, base.value)), after = skillDirs(yield* listFiles(repo, head))
   const dirs = [...new Set([...before, ...after])].sort((a, b) => b.length - a.length)
-  const all = Option.getOrElse(yield* changedPaths(repo, base.value, head), () => [] as Array<string>)
+  const diff = yield* changedPaths(repo, base.value, head)
+  // A diff that fails says nothing: never "unchanged".
+  if (Option.isNone(diff)) return { ...at, state: "unknown" } satisfies CatalogRow
+  const all = diff.value
   const license = all.filter((f) => LICENSE_RE.test(f) && (inScope(f) || above(f)))
   const files = all.filter(inScope)
   const changed = new Set<string>()
@@ -288,10 +310,21 @@ export const outdatedRows = Effect.fn("outdatedRows")(function*() {
     const at2 = r.recipe.follows && at.get(r.recipe.follows.source)
     if (at2) rows.push(...yield* followRows(r, at2.repo, at2.head))
   }
-  const catalog = Option.getOrElse(yield* store.catalog, () => "")
+  const catalog = yield* store.catalog
   for (const id of Object.keys(sources)) {
     const r = at.get(id)
-    if (r) rows.push(yield* catalogFreshness(id, r.repo, r.head, catalog))
+    if (r) rows.push(yield* catalogFreshness(id, r.repo, r.head, catalog.entries.get(id)))
+  }
+  for (const [id, r] of catalog.entries) {
+    for (const [path, p] of Object.entries(r.entry.parts)) {
+      const d = p.decision
+      if (d?.state !== "allow" || d.basis !== "upgrade") continue
+      rows.push({
+        kind: "approval", source: id, path, approved: d.date,
+        ...(d.commit && { approvedCommit: short(d.commit) }),
+        ...(p.review && { reviewed: p.review.date }), ...(p.review?.commit && { reviewedCommit: short(p.review.commit) })
+      } satisfies ApprovalRow)
+    }
   }
   const cache = yield* readNpmCache
   const now = yield* Clock.currentTimeMillis

@@ -10,6 +10,7 @@ import { errors, render } from "../packages/problem.ts"
 import { withSchema } from "../store/schema.ts"
 import type { PluginRecipe, Recipe } from "../store/recipe.ts"
 import { buildKey, placements } from "../store/recipe.ts"
+import type { Catalog } from "../store/catalog-schema.ts"
 import type { Source } from "../store/schema.ts"
 import type { PartReport } from "./build.ts"
 import { buildPlugins } from "./build.ts"
@@ -61,13 +62,15 @@ export interface SettleOptions {
   readonly relink: ReadonlySet<string>
   readonly fetch: boolean
   readonly collectionRoot: Option.Option<string>
+  /** The catalog the parts are checked against (the import gate): the collection's, or with the approvals an upgrade moves. */
+  readonly catalog: Catalog
 }
 
 export const settle = Effect.fnUntraced(function*(all: ReadonlyArray<PluginRecipe>, options: SettleOptions) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const targets = all.filter((r) => options.touched.has(r.plugin) || r.recipe.parts.some((p) => options.relink.has(p.source)))
-  const builds = yield* buildPlugins(targets, { sources: options.sources, all, fetch: options.fetch, collectionRoot: options.collectionRoot })
+  const builds = yield* buildPlugins(targets, { sources: options.sources, all, fetch: options.fetch, collectionRoot: options.collectionRoot, catalog: options.catalog })
   const problems = builds.flatMap((b) => [
     ...b.parts.filter((p) => p.state === "blocked").map((p) => `${b.plugin}/${p.to} (${p.source}): ${p.reason}`),
     ...errors(b.problems ?? []).map((x) => `${b.plugin}: ${render(x)}`)

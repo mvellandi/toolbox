@@ -4,8 +4,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { git, upstreamRepo, write } from "./fixtures.ts"
-import { tbx, tmpDir } from "./helpers.ts"
+import { approveAll, git, upstreamRepo, write } from "./fixtures.ts"
+import { approved, serverInput, tbx, tmpDir } from "./helpers.ts"
 
 function setup() {
   const root = tmpDir("tbx-upgrade-")
@@ -18,8 +18,13 @@ function setup() {
   assert.equal(tbx(["collection", "init", "--dir", coll]).status, 0)
   write(coll, {
     "sources.json": { sources: { up: { url: `file://${up}`, license: "MIT" } } },
-    "servers/tool.json": JSON.stringify({ name: "tool", description: "A pinned server.", server: { type: "stdio", command: "npx", args: ["-y", "@example/tool@1.0.0"] } }, null, 2) + "\n"
+    "servers/tool.json": JSON.stringify({ name: "tool", description: "A pinned server.", server: { type: "stdio", command: "npx", args: ["-y", "@example/tool@1.0.0"] } }, null, 2) + "\n",
+    "catalog/tool/entry.json": {
+      id: "tool", title: "Tool", kind: "mcp-server", locator: { npm: "@example/tool" }, install: "project", categories: ["test"], listed: { date: "2026-11-01" },
+      parts: { server: approved(serverInput({ server: { type: "stdio", command: "npx", args: ["-y", "@example/tool@1.0.0"] } }), undefined) }
+    }
   })
+  approveAll(coll, "up", up)
   const run = (args: Array<string>, extra: Record<string, string> = {}) => tbx([...args, "--store", coll], { ...env, ...extra })
   const ok = (args: Array<string>, extra: Record<string, string> = {}) => {
     const r = run(args, extra)
@@ -61,6 +66,12 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(applied, /p2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}\np2 is now 0\.1\.1\./)
   assert.match(applied, /Committed [0-9a-f]+ \(undo: `git -C .* revert HEAD`\)\. Push when you are ready; tbx never pushes\./)
   assert.match(applied, /Projects get this with `tbx sync` in each project that uses toolbox all\./)
+  // The confirmed upgrade moved helper's approval past an input nobody read; outdated keeps saying so.
+  assert.match(applied, /Approved without reading .*\n {2}up:skills\/helper\n/)
+  const entry = JSON.parse(fs.readFileSync(path.join(coll, "catalog/up/entry.json"), "utf8"))
+  assert.deepEqual([entry.parts["skills/helper"].decision.basis, entry.parts["skills/helper"].decision.commit, entry.parts["skills/helper"].review.commit === head], ["upgrade", head, false])
+  assert.match(ok(["outdated"]), /Approved without reading .*\n {2}up:skills\/helper\tapproved \d{4}-\d{2}-\d{2} at [0-9a-f]{7}; last read 2026-11-01 at [0-9a-f]{7}/)
+  assert.match(ok(["catalog", "--basis", "upgrade", "--parts"]), /^up:skills\/helper {2}read {2}allow \(approved without reading\) {2}in p2\n/)
   const p2 = JSON.parse(fs.readFileSync(path.join(coll, "plugins/p2/recipe.json"), "utf8"))
   assert.equal(p2.parts[0].revision, head)
   assert.equal(p2.parts[0].input, `git:${git(up, ["rev-parse", `${head}:skills/helper`])}`)
@@ -73,6 +84,9 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(reviewed, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
   assert.match(reviewed, /servers\/tool\.json: @example\/tool 1\.0\.0\.\.1\.1\.0/)
   assert.match(fs.readFileSync(path.join(coll, "servers/tool.json"), "utf8"), /"-y",\n {6}"@example\/tool@1\.1\.0"/)
+  assert.match(reviewed, /tool:server/, "the server's approval moved with its pin")
+  const checked = run(["check"])
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr)
   assert.match(ok(["upgrade"]), /^Up to date: every imported skill and pinned server\./)
   ok(["build", "--offline"])
   assert.equal(run(["upgrade", "nope"]).status, 1)

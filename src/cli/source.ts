@@ -7,7 +7,6 @@ import { loadAdapter, vendorLines } from "../acquisition/adapter.ts"
 import { approve } from "../acquisition/approvals.ts"
 import { listFiles } from "../acquisition/git.ts"
 import { cleanToken, Secrets, secretService } from "../acquisition/secrets.ts"
-import { catalogEntries } from "../curation/catalog.ts"
 import { EditRefused, NAME_RE, sourceHead } from "../curation/edit.ts"
 import { applyWrites, json } from "../curation/settle.ts"
 import { sourceListing } from "../curation/listing.ts"
@@ -58,15 +57,11 @@ const add = Command.make(
     if (sources[id]) return yield* refuse(`source ${id} already exists`)
     if ((yield* collectionNames).includes(id)) yield* Console.error(`warning: ${id} is also a collection name; \`tbx import ${id}\` imports from this source, not the collection`)
     if (Option.isSome(url) && !/^(https:\/\/|ssh:\/\/|git@)/.test(url.value)) return yield* refuse("the url must use https or ssh")
-    // A collection with a catalog reviews a source before adding it.
-    const catalog = yield* s.catalog
-    let terms = Option.getOrUndefined(license)
-    if (Option.isSome(catalog)) {
-      const entry = catalogEntries(catalog.value).find((e) => e.id === id)
-      if (!entry) return yield* refuse(`${id} has no CATALOG.md entry; review it first`)
-      if (entry.verdict === "skip") return yield* refuse(`${id}: the catalog verdict is skip`)
-      terms ??= entry.lines.map((l) => l.match(/^- \*\*license:\*\* (.+)$/)?.[1]).find((x) => x !== undefined)
-    }
+    // A source is listed in the catalog first (\`tbx catalog add\` adds both for a git source).
+    const entry = (yield* s.catalog).entries.get(id)?.entry
+    if (!entry) return yield* refuse(`${id} is not in the catalog of ${s.root}: list it first (\`tbx catalog add <git-url>\`, or write catalog/${id}/entry.json)`)
+    if (entry.decision?.state === "deny") return yield* refuse(`${id} is denied in the catalog`)
+    const terms = Option.getOrUndefined(license) ?? entry.license
     if (Option.isSome(api)) {
       const { adapter } = yield* loadAdapter(api.value, collectionRoot(s))
       sources[id] = { api: api.value, license: terms ?? "proprietary", ...(Option.isSome(access) && access.value !== "premium" && { access: access.value }) }

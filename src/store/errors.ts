@@ -27,12 +27,6 @@ export class UnknownToolbox extends Schema.TaggedError<UnknownToolbox>()("Unknow
   }
 }
 
-export class CatalogMissing extends Schema.TaggedError<CatalogMissing>()("CatalogMissing", {}) {
-  override get [CliError.userMessage]() {
-    return "no CATALOG.md in the store"
-  }
-}
-
 export class FormatUnsupported extends Schema.TaggedError<FormatUnsupported>()("FormatUnsupported", {
   root: Schema.String,
   format: Schema.Unknown
