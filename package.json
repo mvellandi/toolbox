@@ -40,6 +40,7 @@
     "ux:serve": "node test/workspace/workstation/serve.mjs",
     "ux:compare": "node test/workspace/journeys/compare.mjs",
     "ux:agent": "npm run build && node test/workspace/agents/run.ts",
+    "ux:agent:report": "node test/workspace/agents/report.mjs",
     "ux": "npm run ux:capture && npm run ux:serve"
   },
   "dependencies": {

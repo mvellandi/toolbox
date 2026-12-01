@@ -31,7 +31,7 @@ export async function renderRun(container, id) {
     el("p", { className: `verdict${summary.outcome.passed ? "" : " missing"}` }, el("strong", {}, summary.outcome.passed ? "Passed" : "Failed"), `: ${summary.outcome.detail}.`),
     el("dl", { className: "facts" },
       el("dt", {}, "Task"), el("dd", {}, summary.instruction),
-      el("dt", {}, "Agent"), el("dd", {}, `Claude Code, ${summary.model}, started cold (no skills or settings of yours); its shell runs tbx and Claude Code's read-only commands`),
+      el("dt", {}, "Agent"), el("dd", {}, `Claude Code, ${summary.model}, ${summary.condition === "skill" ? `given tbx's agent skills (used: ${summary.metrics.skillsUsed?.join(", ") || "none"})` : "started cold"}, no settings of yours; its shell runs tbx and Claude Code's read-only commands`),
       el("dt", {}, "Cost to the agent"), el("dd", {}, `${m.tbxCalls} tbx calls (${m.failedCalls} failed), ${m.outputChars.toLocaleString()} characters of tbx output read, ${m.deniedCommands} other commands refused, ${m.turns} turns, $${(m.agentCostUsd ?? 0).toFixed(3)}, ${m.seconds} s`),
       summary.judge?.summary ? [el("dt", {}, `Judge (${summary.judge.model})`), el("dd", {}, summary.judge.summary)] : null,
       summary.judge?.error ? [el("dt", {}, "Judge"), el("dd", {}, summary.judge.error)] : null

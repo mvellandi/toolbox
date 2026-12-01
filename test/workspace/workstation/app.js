@@ -205,7 +205,7 @@ checkpointSelect.onchange = compare
 
 let playbackLoaded = false
 const runSelect = $("agent-run"), runs = await agentRuns()
-for (const run of runs) runSelect.add(new Option(`${run.title} · ${run.model} · ${run.passed ? "passed" : "failed"} · ${run.at.slice(0, 16).replace("T", " ")} UTC`, run.id))
+for (const run of runs) runSelect.add(new Option(`${run.title} · ${run.model}${run.condition === "skill" ? " with skill" : ""} · ${run.passed ? "passed" : "failed"} · ${run.at.slice(0, 16).replace("T", " ")} UTC`, run.id))
 function showRun() {
   if (!runs.length) { $("agent-result").replaceChildren(el("p", { className: "notice" }, "No agent runs yet. Run npm run ux:agent (it calls models), then reload.")); return }
   history.replaceState(null, "", `#agent/${runSelect.value}`)

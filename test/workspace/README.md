@@ -44,6 +44,8 @@ What a comparison shows: the two screens at the matching moment and the time eac
 
 The agent starts cold: no skills, settings or MCP servers of yours, an empty project folder, and only a shell. A `tbx` wrapper on its PATH runs the bundle against the fixture and logs every call. Claude Code also lets it run its own read-only commands such as `ls` and `head`, which can read files outside the fixture; other commands are refused and counted.
 
+Runs started together form a set. `npm run ux:agent:report` reads the newest set (or `-- <set>`; `-- --sets` lists them): the pass rate, the cost to the agent (median and range), the findings that recur across runs, and the change from a baseline set you keep with `npm run ux:agent -- --keep <set>`. `--task` picks a task (`apply-ready`, `apply-reviewed-server`, `failed-source`), and `--skill` gives the agent tbx's agent skills for that run only.
+
 Each run is kept in `test/.results/agents/<run>/`: `summary.json` (outcome, metrics, final answer, findings), `calls.jsonl` (every tbx call with its output) and `transcript.jsonl` (the agent's stream). The workstation's Agent journeys view shows a run as the agent lived it: its text, each command with the output it saw, the tbx calls inside it, and the judge's findings on those calls.
 
 ## Review notes
