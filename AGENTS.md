@@ -6,7 +6,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 
 - `npm run check`: typecheck (TypeScript 7, unused code is an error), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
 - When a change alters what tbx prints (messages, summaries, hints, interactive screens), also run `npm run ux:capture && npm run ux:compare` and report what changed at each checkpoint. It is free and offline. It needs the workspace dependencies once: `npm ci --prefix test/workspace`. A difference you intended is accepted by the owner (`npm run ux:baseline -- --replace`); don't replace the baseline yourself unless asked.
-- `npm run eval` and `npm run ux:agent` call models. Run them only when the owner asks. The testing workspace and its layers: `docs/design/testing-workspace.md`.
+- `npm test` and `npm run check` use fixtures and fake providers. Run `npm run eval` (model reviewer evals) or `npm run ux:agent` (live agent journeys) only when the owner asks, because they call models. `npm run ux:agent:report` reads saved runs without model calls. See the [testing workspace README](test/workspace/README.md) for recordings, baseline comparisons, and agent tasks.
 
 ## Rules
 

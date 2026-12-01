@@ -85,6 +85,8 @@ npm run check    # typecheck, bundle into dist/tbx.mjs, size budget, tests
 
 The CLI is bundled into one file, `dist/tbx.mjs`, with no runtime npm dependencies. It is written in TypeScript with [Effect](https://effect.website). The tests run that bundle as a subprocess against throwaway projects and collections.
 
+`npm run check` makes no live model calls. The [testing workspace](test/workspace/README.md) covers offline terminal comparisons and opt-in agent journeys. `npm run eval` and `npm run ux:agent` call models.
+
 ## License
 
 MIT. The bundle includes Effect (MIT) and smol-toml (BSD-3-Clause); see `dist/THIRD_PARTY_LICENSES.txt` after a build.
