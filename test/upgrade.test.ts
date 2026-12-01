@@ -6,7 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { approveAll, git, upstreamRepo, write } from "./fixtures.ts"
-import { approved, serverInput, tbx, tmpDir } from "./helpers.ts"
+import { approved, serverInput, sourceEntry, tbx, tmpDir } from "./helpers.ts"
 
 const FAKE_OPENROUTER = path.join(import.meta.dirname, "fake-openrouter.mjs")
 
@@ -98,6 +98,15 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(ok(["upgrade"]), /^Up to date\./)
   ok(["build", "--offline"])
   assert.equal(run(["upgrade", "nope"]).status, 1)
+})
+
+test("update: a source that cannot be fetched is named with git's reason, not its closing advice", () => {
+  const { coll, ok } = setup()
+  write(coll, { "catalog/missing/entry.json": sourceEntry("missing", { git: "file:///nonexistent-tbx-test.git" }) })
+  const updated = ok(["update"])
+  assert.match(updated, /^Fetched 1 of 2 sources/m)
+  assert.match(updated, /not fetched: cannot fetch missing: '\/nonexistent-tbx-test\.git' does not appear to be a git repository/)
+  assert.doesNotMatch(updated, /repository exists|correct access rights/)
 })
 
 test("upgrade --review: the reviewer reads untrusted text in an empty folder; its verdicts decide", () => {

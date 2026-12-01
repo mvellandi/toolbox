@@ -33,7 +33,7 @@ Each run is kept in `ux/.agent/<run>/`: `summary.json` (outcome, metrics, final 
 
 ## Review notes
 
-- The failed fetch spends about two seconds retrying. Printing the source name before each fetch makes the wait identifiable. Git's trailing “and the repository exists” is a poor diagnostic in the final summary and deserves a separate error-reporting fix.
+- The failed fetch spends about two seconds retrying. Printing the source name before each fetch makes the wait identifiable. The summary used to end with Git's closing advice (“and the repository exists”) instead of the cause; it now names it (“does not appear to be a git repository”), and `ux:compare` showed that as the only change.
 - Printing the cancellation result after the OpenTUI renderer closes keeps it visible when the terminal restores the previous screen.
 - On wterm 0.6.1, the built-in core printed pieces of OpenTUI's capability queries on the restored screen. Replaying the same cast with the packaged Ghostty core removed them. The playback controller and scenario fixtures can stay here without maintaining a fork.
 - The prototype's default white text was hard to read on a light terminal. An explicit application background keeps the review text legible in both emulator themes.

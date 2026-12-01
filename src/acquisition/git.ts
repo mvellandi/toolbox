@@ -128,13 +128,26 @@ export class FetchFailed extends Schema.TaggedError<FetchFailed>()("FetchFailed"
   reason: Schema.String
 }) {}
 
+/** Git's closing advice, the same for every unreadable repository; it says nothing about this one. */
+const BOILERPLATE = /^(fatal: )?(could not read from remote repository\.|please make sure you have the correct access rights|and the repository exists\.)$/i
+
+/**
+ * Why git failed, in its own words: its first line that is not the closing advice, without
+ * "fatal:" or "error:". Git ends with that advice, so its last line says only "and the repository exists."
+ */
+export const gitReason = (stderr: string, exitCode: number) => {
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean)
+  const line = lines.find((l) => !BOILERPLATE.test(l)) ?? lines[0]
+  return line?.replace(/^(fatal|error):\s*/i, "") ?? `git exited with ${exitCode}`
+}
+
 const network = (what: string, repo: string, args: ReadonlyArray<string>, stdin?: Uint8Array) =>
   Effect.gen(function*() {
     const git = yield* Git
     const r = yield* git.exec(repo, args, stdin ? { stdin, timeout: NETWORK_TIMEOUT } : { timeout: NETWORK_TIMEOUT }).pipe(
       Effect.mapError(() => new FetchFailed({ what, reason: `no answer within ${Duration.format(NETWORK_TIMEOUT)}` }))
     )
-    if (r.exitCode !== 0) return yield* new FetchFailed({ what, reason: r.stderr.trim().split("\n").at(-1) ?? `git exited with ${r.exitCode}` })
+    if (r.exitCode !== 0) return yield* new FetchFailed({ what, reason: gitReason(r.stderr, r.exitCode) })
   }).pipe(Effect.retry({ times: 1, schedule: Schedule.spaced(Duration.seconds(2)) }))
 
 /**
