@@ -34,7 +34,9 @@
     "pack:check": "node scripts/check-pack.mjs",
     "schemas": "node scripts/schemas.ts",
     "schemas:check": "node scripts/schemas.ts --check",
-    "eval": "TBX_EVAL=1 node --test test/eval/review.eval.ts"
+    "eval": "TBX_EVAL=1 node --test test/eval/review.eval.ts",
+    "ux:capture": "npm run build && node ux/capture.ts",
+    "ux": "npm run ux:capture && node ux/serve.mjs"
   },
   "dependencies": {
     "@effect/ai-openrouter": "4.1.7",

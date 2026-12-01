@@ -32,9 +32,11 @@ import { inCollection, json, store, withCollection } from "./shared.ts"
 
 
 /** Fetches each source; a source that cannot be fetched is reported, the others go on. */
-const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>) {
+const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>, progress = false) {
   const failures: Array<string> = []
-  for (const id of ids) {
+  const sources = [...ids]
+  for (const [index, id] of sources.entries()) {
+    if (progress) yield* Console.log(`Fetching ${id} (${index + 1} of ${sources.length})`)
     yield* sourceHead(id, true).pipe(Effect.asVoid, Effect.catch((e) => Effect.sync(() => void failures.push(describe(e)))))
   }
   return failures
@@ -57,7 +59,7 @@ export const update = Command.make(
     }
     if (!json) for (const f of followed) yield* Console.log(`Followed collection ${f.url}: ${f.updated ? "updated" : `not updated: ${f.error}`}.`)
     const ids = Object.keys(yield* s.sources)
-    const failures = yield* fetchSources(ids)
+    const failures = yield* fetchSources(ids, !json && process.stdout.isTTY)
     yield* prefetchFollowed()
     const pins = yield* serverPins
     yield* refreshNpm([...pins.map((p) => p.package), ...(yield* installers).map((i) => i.package)])

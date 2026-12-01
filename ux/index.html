@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>tbx terminal review</title><link rel="stylesheet" href="/app.css"></head>
+<body>
+  <main>
+    <header><h1>tbx terminal review</h1></header>
+    <div class="controls"><label>Scenario <select id="scenario"></select></label><label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label></div>
+    <div class="controls"><button id="restart">Restart</button><button id="play">Pause</button><label>Position <input type="range" id="position" min="0" step="0.01" value="0"></label><output id="time"></output><button id="end">Final screen</button></div>
+    <div class="terminal-frame"><div class="terminal-title" id="command"></div><div id="terminal"></div></div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
