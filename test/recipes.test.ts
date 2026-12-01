@@ -131,7 +131,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   assert.match(out, /ready {8}mine\/scripts\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tnewer commit, this part unchanged/)
   assert.match(out, /needs review mine\/plugin\.json\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tplugin description changed upstream: "A plugin\." -> "A better plugin\."/)
   const first = ok(["upgrade", "mine", "--yes"])
-  assert.match(first, /Needs review \(applied with --reviewed\):\n {4}mine\/skills\/c/)
+  assert.match(first, /Needs review:\n {4}mine\/skills\/c/)
   assert.ok(!json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"), "not without review")
   // A part new upstream needs its own allow in the catalog; the rest is applied.
   const held = ok(["upgrade", "mine", "--reviewed", "--yes"])
@@ -145,7 +145,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   assert.equal(json("plugins/mine/plugin.json").version, "1.2.2")
   assert.ok(json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"))
   const after = ok(["outdated"])
-  assert.match(after, /up to date {3}mine\/skills\/c\t/)
+  assert.doesNotMatch(after, /mine\/skills\/c\t/)
   // The catalog line may name the manifest: the fixture approved every file, and the manifest changed since that review.
   assert.doesNotMatch(after.split("\n").filter((l) => !l.startsWith("catalog")).join("\n"), /needs review|plugin\.json/)
 })

@@ -2,6 +2,7 @@
 // changed upstream to a collection's recipes). Upgrade never pushes; it commits when the
 // collection is a git repository, and says how to undo.
 import { createInterface } from "node:readline/promises"
+import nodePath from "node:path"
 import { Console, Effect, FileSystem, Option, Path } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { cachedSource } from "../acquisition/cache.ts"
@@ -159,7 +160,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       }
     }
     if (!items.length) {
-      yield* Console.log(`Up to date: ${names.length ? names.join(", ") : "every imported skill and pinned server"}.`)
+      yield* Console.log(names.length ? `Up to date: ${names.join(", ")}.` : "Up to date.")
       return
     }
 
@@ -310,7 +311,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     const what = (i: Item) =>
       i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : i.kind === "added" ? `${i.source} ${i.latest}` : i.kind === "manifest" ? `${i.source} ${i.revision}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`
     const notes = (i: Item) => (i.kind === "server" ? serverNote(i) : i.kind === "added" ? addedNote(i) : i.kind === "manifest" ? manifestNote(i) : skillNotes(i).join("; "))
-    const groups = { ready: "Ready", review: "Needs review (applied with --reviewed)", kept: "Kept" } as const
+    const groups = { ready: "Ready", review: "Needs review", kept: "Kept" } as const
     for (const c of ["ready", "review", "kept"] as const) {
       const group = items.filter((i) => i.class === c)
       if (!group.length) continue
@@ -327,12 +328,11 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
 
     const apply = items.filter(willApply)
     if (!apply.length) {
-      const hint = items.some((i) => i.underReview)
-        ? " To go on: read what the reviewer held yourself (`tbx upgrade --preview --diff`), then `tbx upgrade --reviewed`."
-        : items.some((i) => i.class === "review")
-        ? " To go on: let the reviewer read them (`tbx upgrade --review`), or read them yourself (`tbx upgrade --preview --diff`), then `tbx upgrade --reviewed`."
-        : ""
-      yield* Console.log(`\nNothing to apply.${hint}`)
+      const needsReview = items.filter((i) => i.class === "review" && !i.held)
+      const hints: Array<string> = []
+      if (needsReview.some((i) => i.kind !== "server" && !i.underReview)) hints.push("Review eligible parts: `tbx upgrade --review`")
+      if (needsReview.length) hints.push("Inspect changes: `tbx upgrade --preview --diff`", "After reading: `tbx upgrade --reviewed`")
+      yield* Console.log(`\nNothing to apply.${hints.length ? `\n\n${hints.join("\n")}` : ""}`)
       return
     }
     if (preview) {
@@ -491,10 +491,12 @@ export const upgrade = Command.make(
       if (m.followed) return yield* new EditRefused({ reason: `${n} is in a collection you follow (${followedUrl(m)}): it changes upstream, and \`tbx update\` brings the changes` })
       holders.set(m.root, [...(holders.get(m.root) ?? []), n])
     }
-    for (const m of u.members.filter((x) => !x.followed)) {
+    const editable = u.members.filter((x) => !x.followed)
+    for (const m of editable) {
       const here = holders.get(m.root) ?? []
       if (input.names.length && !here.length) continue
-      yield* Console.log(`\n== ${m.root}`)
+      const name = nodePath.basename(m.root)
+      yield* Console.log(`\n== ${editable.filter((x) => nodePath.basename(x.root) === name).length === 1 ? name : m.root}`)
       yield* inCollection(m)(upgradeIn({ ...input, names: here }))
     }
   }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))

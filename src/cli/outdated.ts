@@ -58,34 +58,33 @@ const printRows = (rows: ReadonlyArray<Row>) =>
   Effect.gen(function*() {
     const of = <K extends Row["kind"]>(k: K) => rows.filter((r): r is Extract<Row, { kind: K }> => r.kind === k)
     const skills = of("skill")
-    if (!skills.length) yield* Console.log("No imported parts.")
-    for (const r of skills) {
+    for (const r of skills.filter((r) => r.class !== "current")) {
       yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/${r.part}\t${r.source} ${r.commit}${r.upstream === "current" ? "" : `..${r.latest}`}\t${skillNotes(r).join("; ")}`)
     }
     for (const r of of("added")) yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/${r.to}\t${r.source} ${r.latest}\t${addedNote(r)}`)
     for (const r of of("manifest")) yield* Console.log(`${CLASS_WORD[r.class]!.padEnd(12)} ${r.plugin}/plugin.json\t${r.source} ${r.revision}..${r.latest}\t${manifestNote(r)}`)
     for (const r of of("follow")) yield* Console.log(`follows      ${r.plugin}\t${r.source} ${r.path}\t${followNote(r)}`)
-    for (const r of of("server")) {
+    for (const r of of("server").filter((r) => r.state !== "current")) {
       yield* Console.log(`${CLASS_WORD[r.class === "unknown" ? "current" : r.class]!.padEnd(12)} servers/${r.id}.json\t${r.package}@${r.pinned}\t${serverNote(r)}`)
     }
     for (const r of of("source")) yield* Console.log(`not fetched  ${r.source}\trun \`tbx update\``)
-    for (const r of of("catalog")) {
+    for (const r of of("catalog").filter((r) => r.state !== "current" || r.reviewDrift?.length)) {
       yield* Console.log(`catalog      ${r.source}\t${r.reviewed ?? ""}${r.latest && r.state !== "current" ? `..${r.latest}` : ""}\t${catalogNote(r)}`)
     }
     const approvals = of("approval")
     if (approvals.length) yield* Console.log("\nApproved without reading (an upgrade moved the approval; review them, then `tbx catalog reviewed` and `tbx catalog allow`):")
     for (const r of approvals) yield* Console.log(`  ${r.source}:${r.path}\t${approvalNote(r)}`)
-    for (const r of of("adapter")) {
+    for (const r of of("adapter").filter((r) => r.state !== "current")) {
       const note = r.state === "newer" ? `newer installer: ${r.latest}; re-read it and update the adapter (docs/sources.md, paid sources)` : r.state === "current" ? "installer unchanged" : "npm not checked"
       yield* Console.log(`adapter      ${r.source}\t${r.package}@${r.readVersion}\t${note}`)
     }
   })
 
-export const summary = (rows: ReadonlyArray<Row>) => {
+export const summary = (rows: ReadonlyArray<Row>, details = true) => {
   const count = (c: string) => rows.filter((r) => (r.kind === "skill" || r.kind === "server" || r.kind === "added" || r.kind === "manifest") && r.class === c).length
   const parts = ([[count("ready"), "ready"], [count("review"), count("review") === 1 ? "needs review" : "need review"]] as const).filter(([n]) => n)
   const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length
-  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. Details: \`tbx outdated\`; apply: \`tbx upgrade\`.` : "The collection is up to date with upstream."]
+  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. ${details ? "Details: `tbx outdated`; apply" : "Apply"}: \`tbx upgrade\`.` : "The collection is up to date with upstream."]
   if (stale) out.push(`Catalog: ${stale} ${stale === 1 ? "entry is" : "entries are"} older than upstream (the monthly pass re-reads them; docs/sources.md, "Reviews").`)
   const unread = rows.filter((r) => r.kind === "approval").length
   if (unread) out.push(`Approved without reading: ${unread} ${unread === 1 ? "part" : "parts"} (an upgrade moved the approval; \`tbx catalog --basis upgrade --parts\`).`)
@@ -104,6 +103,6 @@ export const outdated = Command.make(
       return
     }
     yield* printRows(rows)
-    yield* Console.log(`\n${summary(rows)}`)
+    yield* Console.log(summary(rows, false))
   }, perCollection({ writable: true }))
 ).pipe(Command.withDescription("What changed upstream since each import, from the source cache (no network)"))

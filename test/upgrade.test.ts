@@ -60,7 +60,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
 
   const preview = ok(["upgrade", "--preview"])
   assert.match(preview, /Ready:\n {2}\+ p2\/skills\/helper {2}up [0-9a-f]{7}\.\.[0-9a-f]{7} {2}text only/)
-  assert.match(preview, /Needs review \(applied with --reviewed\):\n {2} {2}p1\/skills\/tdd .*files other than Markdown changed: new\.sh\n {2} {2}servers\/tool\.json {2}@example\/tool 1\.0\.0\.\.1\.1\.0/)
+  assert.match(preview, /Needs review:\n {2} {2}p1\/skills\/tdd .*files other than Markdown changed: new\.sh\n {2} {2}servers\/tool\.json {2}@example\/tool 1\.0\.0\.\.1\.1\.0/)
   assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\./)
   assert.match(ok(["upgrade"]), /Not applied: no terminal to confirm\. After the user approves, rerun with --yes\./)
 
@@ -82,6 +82,11 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.equal(git(coll, ["log", "-1", "--format=%s"]), "tbx upgrade: 1 change(s)")
   assert.notEqual(git(remote, ["rev-parse", "main"]), git(coll, ["rev-parse", "HEAD"]), "nothing was pushed")
 
+  const serverOnly = ok(["upgrade", "tool"])
+  assert.match(serverOnly, /Inspect changes: `tbx upgrade --preview --diff`/)
+  assert.match(serverOnly, /After reading: `tbx upgrade --reviewed`/)
+  assert.doesNotMatch(serverOnly, /Review eligible parts/)
+
   // What needs review is applied after review, servers too (the file keeps its layout).
   const reviewed = ok(["upgrade", "--reviewed", "--yes"])
   assert.match(reviewed, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
@@ -90,7 +95,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(reviewed, /tool:server/, "the server's approval moved with its pin")
   const checked = run(["check"])
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
-  assert.match(ok(["upgrade"]), /^Up to date: every imported skill and pinned server\./)
+  assert.match(ok(["upgrade"]), /^Up to date\./)
   ok(["build", "--offline"])
   assert.equal(run(["upgrade", "nope"]).status, 1)
 })

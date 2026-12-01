@@ -97,7 +97,8 @@ test("outdated: classes from the source cache: ready, needs review, kept; server
   const text = tbx(["outdated", "--store", s.store], { HOME: s.home }).stdout
   assert.match(text, /^ready {8}p1\/skills\/alpha\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\ttext only\n/)
   assert.match(text, /\nnot fetched {2}never\trun `tbx update`\n/)
-  assert.match(text, /\nUpgradable: 1 ready, 3 need review\. Details: `tbx outdated`; apply: `tbx upgrade`\./)
+  assert.match(text, /\nUpgradable: 1 ready, 3 need review\. Apply: `tbx upgrade`\./)
+  assert.doesNotMatch(text, /^up to date /m)
 })
 
 test("outdated: stays offline; a description not in a blobless cache needs review instead of a silent pass", () => {
