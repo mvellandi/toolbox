@@ -2,11 +2,58 @@ import { GhosttyCore } from "@wterm/ghostty"
 import { WTerm } from "@wterm/dom"
 import "@wterm/dom/css"
 import "./style.css"
+import { actions, findAction, parseCast } from "./actions.js"
 
 const $ = id => document.getElementById(id)
+const wasmPath = "/ghostty-vt.wasm"
 const select = $("scenario"), theme = $("theme"), slider = $("position")
-const recordings = await (await fetch("/recordings.json")).json()
-for (const item of recordings) select.add(new Option(item.title, item.file))
+
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...children.filter(child => child != null))
+  return node
+}
+async function readIndex(set) {
+  const response = await fetch(`/${set}/recordings.json`)
+  if (!response.ok) return null
+  const parsed = await response.json()
+  const capture = Array.isArray(parsed) ? { recordings: parsed } : parsed
+  for (const item of capture.recordings) Object.assign(item, { set, scenario: item.scenario ?? item.file.replace(/-\d+\.cast$/, "") })
+  return capture
+}
+async function readSession(item) {
+  const response = await fetch(`/${item.set}/${item.file}`)
+  if (!response.ok) throw new Error(`Cannot load ${item.file}`)
+  return parseCast(await response.text())
+}
+/** A paused emulator in `container`; the caller writes the events. */
+async function createTerminal(container, grid) {
+  const host = el("div")
+  host.dataset.terminal = ""
+  container.replaceChildren(host)
+  const core = await GhosttyCore.load({ wasmPath })
+  const term = new WTerm(host, { core, ...grid, autoResize: false, onData() {} })
+  host.classList.toggle("theme-light", theme.value === "light")
+  host.style.width = `calc(${grid.cols} * var(--term-cell-width, 1ch) + 24px)`
+  await term.init()
+  return term
+}
+
+const candidate = await readIndex("candidate"), baseline = await readIndex("baseline")
+if (!candidate) {
+  document.querySelector("main").append(el("p", { className: "notice" }, "No capture yet. Run npm run ux:capture, then reload."))
+  throw new Error("No capture")
+}
+
+// Playback of one recording
+
+const playable = []
+for (const [label, capture] of [["Current capture", candidate], ["Baseline", baseline]]) {
+  if (!capture) continue
+  const group = el("optgroup", { label })
+  for (const item of capture.recordings) { group.append(new Option(item.title, String(playable.length))); playable.push(item) }
+  select.append(group)
+}
 
 let session, terminal, generation = 0, index = 0, position = 0, frame = 0, started = 0
 function controls() {
@@ -41,13 +88,7 @@ async function mount(to, autoplay) {
   const token = ++generation
   terminal?.destroy()
   terminal = null
-  const host = document.createElement("div")
-  $("terminal").replaceChildren(host)
-  const core = await GhosttyCore.load({ wasmPath: "/ghostty-vt.wasm" })
-  const term = new WTerm(host, { core, ...session.grid, autoResize: false, onData() {} })
-  host.classList.toggle("theme-light", theme.value === "light")
-  host.style.width = `calc(${session.grid.cols} * var(--term-cell-width, 1ch) + 24px)`
-  await term.init()
+  const term = await createTerminal($("terminal"), session.grid)
   if (token !== generation) { term.destroy(); return }
   terminal = term
   index = 0
@@ -57,23 +98,15 @@ async function mount(to, autoplay) {
 async function load() {
   pause()
   const token = ++generation
-  const item = recordings[select.selectedIndex]
-  const response = await fetch(item.file)
-  if (!response.ok) throw new Error(`Cannot load ${item.file}`)
-  const [header, ...lines] = (await response.text()).trim().split("\n").map(line => JSON.parse(line))
+  const item = playable[Number(select.value)]
+  const loaded = await readSession(item)
   if (token !== generation) return
-  let duration = 0
-  const events = lines.map(([delay, type, data]) => ({ at: duration += delay, type, data }))
-  session = { events, duration, grid: { cols: header.term.cols, rows: header.term.rows } }
-  slider.max = duration
-  $("command").textContent = item.command
+  session = loaded
+  slider.max = session.duration
+  $("command").textContent = item.set === "baseline" ? `${item.command} · baseline` : item.command
   await mount(0, true)
 }
 select.onchange = load
-theme.onchange = () => {
-  document.body.dataset.theme = theme.value
-  $("terminal").firstElementChild?.classList.toggle("theme-light", theme.value === "light")
-}
 $("play").onclick = () => {
   if (!terminal) return
   if (frame) { pause(); controls() }
@@ -83,4 +116,116 @@ $("play").onclick = () => {
 $("restart").onclick = () => mount(0, true)
 $("end").onclick = () => mount(session.duration, false)
 slider.onchange = () => mount(Number(slider.value), false)
-await load()
+
+// Comparison at a named action
+
+const recordingSelect = $("compare-recording"), actionSelect = $("compare-action"), result = $("compare-result")
+const comparable = candidate.recordings.filter(item => actions[item.scenario])
+for (const item of comparable) recordingSelect.add(new Option(item.title, item.file))
+let comparison = 0, compareTerminals = []
+
+function fillActions() {
+  const item = comparable[recordingSelect.selectedIndex]
+  actionSelect.replaceChildren(...(item ? actions[item.scenario].map(action => new Option(action.name, action.id)) : []))
+}
+function describeCapture(capture, item, grid) {
+  const when = capture.capturedAt ? ` · captured ${new Date(capture.capturedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""
+  const from = capture.commit ? ` from ${capture.commit}` : ""
+  const conditions = capture.conditions?.length ? ` · ${capture.conditions.join(" · ")}` : ""
+  return `${item.file} · ${grid.cols} × ${grid.rows}${when}${from}${conditions}`
+}
+function seconds(value) { return `${value.toFixed(2)} s` }
+function notice(text) { result.replaceChildren(el("p", { className: "notice" }, text)) }
+
+async function compare() {
+  const token = ++comparison
+  for (const term of compareTerminals) term.destroy()
+  compareTerminals = []
+  const item = comparable[recordingSelect.selectedIndex]
+  if (!item) return notice("No recording in the current capture has a named action.")
+  const action = actions[item.scenario].find(candidateAction => candidateAction.id === actionSelect.value)
+  history.replaceState(null, "", `#compare/${item.file}/${action.id}`)
+  if (!baseline) return notice("No baseline is kept. Run npm run ux:baseline to keep the current capture, then capture again to make a candidate.")
+  const base = baseline.recordings.find(other => other.file === item.file)
+  if (!base) return notice(`The baseline has no ${item.title} recording (${item.file}).`)
+  const sides = [{ role: "Baseline", capture: baseline, item: base }, { role: "Candidate", capture: candidate, item }]
+  for (const side of sides) {
+    side.session = await readSession(side.item)
+    const core = await GhosttyCore.load({ wasmPath })
+    core.init(side.session.grid.cols, side.session.grid.rows)
+    side.found = findAction(core, side.session, action)
+    core.dispose()
+  }
+  if (token !== comparison) return
+
+  const missing = sides.filter(side => !side.found.reached)
+  const verdict = missing.length === 0
+    ? el("p", { className: "verdict" }, `Both recordings reach ${action.name}. Each is paused at the first complete screen after ${action.keyName} where ${action.selected} is selected and its review details are visible.`)
+    : el("div", { className: "verdict missing", role: "alert" }, ...missing.map(side => el("p", {}, el("strong", {}, `${side.role} never reaches ${action.name}`), `: ${side.found.reason}. Its final screen is shown.`)))
+
+  const rows = [
+    ["Selected", found => found.screen.selected],
+    ["Why it needs review", found => found.screen.details],
+    ["Continue or cancel", found => found.screen.keys ?? "Not on screen"],
+    ["On screen at", found => `${seconds(found.at)}, ${Math.round((found.at - found.keyAt) * 1000)} ms after ${action.keyName}`]
+  ]
+  const table = el("table", { className: "summary" },
+    el("thead", {}, el("tr", {}, el("td"), ...sides.map(side => el("th", { scope: "col" }, side.role)))),
+    el("tbody", {}, ...rows.map(([label, read]) => {
+      const values = sides.map(side => side.found.reached ? read(side.found) : null)
+      const differs = label !== "On screen at" && values.every(value => value !== null) && values[0] !== values[1]
+      return el("tr", { className: differs ? "differs" : "" }, el("th", { scope: "row" }, label, differs ? el("span", { className: "tag" }, "Differs") : null),
+        ...values.map(value => el("td", { className: value === null ? "absent" : "" }, value ?? "Not reached")))
+    })))
+
+  const panes = el("div", { className: "panes" })
+  result.replaceChildren(verdict, table, panes)
+  for (const side of sides) {
+    const host = el("div")
+    const status = side.found.reached
+      ? `${action.keyName} at ${seconds(side.found.keyAt)} · result on screen at ${seconds(side.found.at)}`
+      : `Never reaches ${action.name} · final screen at ${seconds(side.session.duration)}`
+    panes.append(el("figure", { className: `terminal-frame pane${side.found.reached ? "" : " missing"}` },
+      el("figcaption", {},
+        el("div", { className: "pane-title" }, el("strong", {}, side.role), ` · ${side.session.grid.cols} columns`),
+        el("div", { className: "pane-meta" }, describeCapture(side.capture, side.item, side.session.grid)),
+        el("div", { className: "pane-status" }, status)),
+      host))
+    const term = await createTerminal(host, side.session.grid)
+    if (token !== comparison) { term.destroy(); return }
+    compareTerminals.push(term)
+    for (const event of side.session.events.slice(0, side.found.count)) if (event.type === "o") term.write(event.data)
+  }
+}
+recordingSelect.onchange = () => { fillActions(); compare() }
+actionSelect.onchange = compare
+
+// Views
+
+let playbackLoaded = false
+function show(view) {
+  $("playback").hidden = view !== "playback"
+  $("compare").hidden = view !== "compare"
+  $("view-playback").setAttribute("aria-pressed", String(view === "playback"))
+  $("view-compare").setAttribute("aria-pressed", String(view === "compare"))
+  if (view === "compare") {
+    pause()
+    if (session) controls()
+    return compare()
+  }
+  history.replaceState(null, "", location.pathname)
+  if (!playbackLoaded) { playbackLoaded = true; return load() }
+}
+$("view-playback").onclick = () => show("playback")
+$("view-compare").onclick = () => show("compare")
+theme.onchange = () => {
+  document.body.dataset.theme = theme.value
+  for (const host of document.querySelectorAll("[data-terminal]")) host.classList.toggle("theme-light", theme.value === "light")
+}
+
+const [view, file, actionId] = location.hash.slice(1).split("/")
+const start = comparable.findIndex(item => item.file === file)
+if (start >= 0) recordingSelect.selectedIndex = start
+fillActions()
+if (actionId && [...actionSelect.options].some(option => option.value === actionId)) actionSelect.value = actionId
+await show(view === "compare" ? "compare" : "playback")

@@ -6,20 +6,24 @@ import { fileURLToPath } from "node:url"
 
 const dir = path.dirname(fileURLToPath(import.meta.url))
 const out = path.join(dir, ".generated")
+const sets = { candidate: out, baseline: path.join(dir, ".baseline") }
 await build({ entryPoints: [path.join(dir, "app.js")], bundle: true, format: "esm", outfile: path.join(out, "app.js"), loader: { ".wasm": "binary" } })
 const files = {
   "/ghostty-vt.wasm": [fileURLToPath(import.meta.resolve("@wterm/ghostty/ghostty-vt.wasm")), "application/wasm"],
   "/": [path.join(dir, "index.html"), "text/html"],
   "/app.js": [path.join(out, "app.js"), "text/javascript"],
-  "/app.css": [path.join(out, "app.css"), "text/css"],
-  "/recordings.json": [path.join(out, "recordings.json"), "application/json"]
+  "/app.css": [path.join(out, "app.css"), "text/css"]
+}
+function route(url) {
+  if (Object.hasOwn(files, url)) return files[url]
+  const match = /^\/(candidate|baseline)\/([a-z0-9-]+\.cast|recordings\.json)$/.exec(url)
+  if (!match) return undefined
+  return [path.join(sets[match[1]], match[2]), match[2].endsWith(".cast") ? "application/x-asciicast" : "application/json"]
 }
 const server = createServer(async (req, res) => {
-  const file = /^\/[a-z0-9-]+\.cast$/.test(req.url)
-    ? [path.join(out, req.url.slice(1)), "application/x-asciicast"]
-    : Object.hasOwn(files, req.url) && files[req.url]
+  const file = route(new URL(req.url, "http://localhost").pathname)
   if (!file) { res.writeHead(404).end(); return }
-  try { const data = await readFile(file[0]); res.writeHead(200, { "Content-Type": file[1] }); res.end(data) }
-  catch { res.writeHead(500).end("Unable to load review file") }
+  try { const data = await readFile(file[0]); res.writeHead(200, { "Content-Type": file[1], "Cache-Control": "no-store" }); res.end(data) }
+  catch (error) { res.writeHead(error.code === "ENOENT" ? 404 : 500).end("Unable to load review file") }
 })
 server.listen(0, "127.0.0.1", () => console.log(`Terminal review: http://127.0.0.1:${server.address().port}/`))

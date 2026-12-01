@@ -46,10 +46,17 @@ try {
       const result = spawnSync("python3", [path.join(repo, "ux/capture.py"), String(cols), scenario.id, process.execPath, ...scenario.args], { cwd: root, env, encoding: "utf8", timeout: 25000 })
       if (result.error || result.status !== 0) throw new Error(`capture failed: ${result.error ?? result.stderr}\n${result.stdout?.slice(-1500)}`)
       fs.writeFileSync(path.join(out, file), result.stdout)
-      recordings.push({ file, cols, command: scenario.command, title: `${scenario.title} · ${cols} columns` })
+      recordings.push({ file, scenario: scenario.id, cols, command: scenario.command, title: `${scenario.title} · ${cols} columns` })
     }
   }
-  fs.writeFileSync(path.join(out, "recordings.json"), JSON.stringify(recordings))
+  const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()
+  const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).trim() !== ""
+  const conditions = [
+    ...(Number(process.env.UX_STARTUP_DELAY) > 0 ? [`each command starts ${process.env.UX_STARTUP_DELAY} s late`] : []),
+    ...(process.env.UX_REVIEW_KEYS ? [`review keys: ${process.env.UX_REVIEW_KEYS}`] : [])
+  ]
+  const capture = { capturedAt: new Date().toISOString(), commit: dirty ? `${head} with uncommitted changes` : head, conditions, recordings }
+  fs.writeFileSync(path.join(out, "recordings.json"), JSON.stringify(capture))
   console.log(`Captured ${recordings.length} terminal sessions.`)
 } finally {
   fs.rmSync(root, { recursive: true, force: true })

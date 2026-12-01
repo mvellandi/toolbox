@@ -1,4 +1,8 @@
-"""Write an asciicast v3 session to stdout. Only fixture keystrokes are recorded."""
+"""Write an asciicast v3 session to stdout. Only fixture keystrokes are recorded.
+
+UX_STARTUP_DELAY (seconds) holds the command back before it starts, as a slow start would.
+UX_REVIEW_KEYS (key names, default "down q") is what the scripted operator presses in the review.
+"""
 import codecs
 import errno
 import fcntl
@@ -12,6 +16,7 @@ import sys
 import termios
 import time
 
+KEYS = {"down": "\x1b[B", "up": "\x1b[A", "q": "q"}
 cols, scenario, *command = sys.argv[1:]
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, int(cols), 0, 0))
@@ -27,6 +32,7 @@ def event(kind, value):
     last = now
 
 
+time.sleep(float(os.environ.get("UX_STARTUP_DELAY") or 0))
 process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
 keys = []
@@ -54,7 +60,8 @@ try:
         if data:
             event("o", data)
         if pending_demo and "Cancel" in data:
-            keys = [(now + 0.8, "\x1b[B"), (now + 2.2, "q")]
+            names = (os.environ.get("UX_REVIEW_KEYS") or "down q").split()
+            keys = [(now + 0.8 + 1.4 * i, KEYS[name]) for i, name in enumerate(names)]
             pending_demo = False
     tail = decoder.decode(b"", final=True)
     if tail:
