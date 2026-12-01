@@ -131,7 +131,7 @@ test("import of a whole plugin: each skill and every other entry is a part; buil
   assert.match(out, /ready {8}mine\/scripts\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tnewer commit, this part unchanged/)
   assert.match(out, /needs review mine\/plugin\.json\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\tplugin description changed upstream: "A plugin\." -> "A better plugin\."/)
   const first = ok(["upgrade", "mine", "--yes"])
-  assert.match(first, /Needs review:\n {4}mine\/skills\/c/)
+  assert.match(first, /\nNot applied\. Needs review: mine\/plugin\.json\. .*`tbx upgrade --reviewed mine`\.\nmine\/skills\/c is held by the catalog: new upstream: /)
   assert.ok(!json("plugins/mine/recipe.json").parts.some((p: { to: string }) => p.to === "skills/c"), "not without review")
   // A part new upstream needs its own allow in the catalog; the rest is applied.
   const held = ok(["upgrade", "mine", "--reviewed", "--yes"])

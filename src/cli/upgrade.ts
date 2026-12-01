@@ -27,7 +27,7 @@ import { accessOf } from "../store/schema.ts"
 import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { addedNote, manifestNote, serverNote, skillNotes, summary } from "./outdated.ts"
+import { addedNote, manifestNote, pendingKey, reviewHint, serverNote, skillNotes, summary } from "./outdated.ts"
 import { inCollection, json, store, withCollection } from "./shared.ts"
 
 
@@ -96,7 +96,7 @@ type Item = (SkillRow | AddedRow | ManifestRow | (ServerRow & { readonly arg: st
 }
 
 /** The id an item has for the reviewer, and in what is printed. */
-const keyOf = (i: Item) => (i.kind === "server" ? `servers/${i.id}.json` : i.kind === "added" ? `${i.plugin}/${i.to}` : i.kind === "manifest" ? `${i.plugin}/plugin.json` : `${i.plugin}/${i.part}`)
+const keyOf = (i: Item) => pendingKey(i)
 /** git's empty tree: a diff from it shows every file of a new folder. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -314,7 +314,9 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       i.kind === "server" ? `${i.package} ${i.pinned}..${i.latest}` : i.kind === "added" ? `${i.source} ${i.latest}` : i.kind === "manifest" ? `${i.source} ${i.revision}..${i.latest}` : `${i.source} ${i.commit}..${i.latest}`
     const notes = (i: Item) => (i.kind === "server" ? serverNote(i) : i.kind === "added" ? addedNote(i) : i.kind === "manifest" ? manifestNote(i) : skillNotes(i).join("; "))
     const groups = { ready: "Ready", review: "Needs review", kept: "Kept" } as const
-    for (const c of ["ready", "review", "kept"] as const) {
+    // With --yes the lists are not needed to decide: the outcome comes first, then what is still held.
+    const listed = !yes || preview || diff || !items.some(willApply)
+    for (const c of listed ? (["ready", "review", "kept"] as const) : []) {
       const group = items.filter((i) => i.class === c)
       if (!group.length) continue
       yield* Console.log(`\n${groups[c]}:`)
@@ -329,16 +331,17 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     }
 
     const apply = items.filter(willApply)
+    const stillHeld = items.filter((i) => i.class === "review" && !i.held && !willApply(i))
+    const heldHint = stillHeld.length ? reviewHint(stillHeld, { read: !diff }) : undefined
     if (!apply.length) {
-      const needsReview = items.filter((i) => i.class === "review" && !i.held)
       const hints: Array<string> = []
-      if (needsReview.some((i) => i.kind !== "server" && !i.underReview)) hints.push("Review eligible parts: `tbx upgrade --review`")
-      if (needsReview.length) hints.push("Inspect changes: `tbx upgrade --preview --diff`", "After reading: `tbx upgrade --reviewed`")
-      yield* Console.log(`\nNothing to apply.${hints.length ? `\n\n${hints.join("\n")}` : ""}`)
+      if (heldHint) hints.push(heldHint)
+      if (stillHeld.some((i) => i.kind !== "server" && !i.underReview)) hints.push("Or let the configured model reviewer read the parts: `tbx upgrade --review`.")
+      yield* Console.log(`\nNothing to apply.${hints.length ? `\n${hints.join("\n")}` : ""}`)
       return
     }
     if (preview) {
-      yield* Console.log(`\nPreview only: ${apply.length} change(s) marked + would be applied; nothing was changed.`)
+      yield* Console.log(`\nPreview only: ${apply.length} change(s) marked + would be applied; nothing was changed.\nApply them: \`tbx upgrade${reviewed ? " --reviewed" : ""}${review ? " --review" : ""}${names.length ? ` ${names.join(" ")}` : ""}\` (it asks first; \`--yes\` once the user approved).${heldHint ? `\n${heldHint}` : ""}`)
       return
     }
     if (!yes) {
@@ -465,6 +468,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     if (users.length || servers.length) {
       yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
     }
+    if (heldHint) yield* Console.log(`\nNot applied. ${heldHint}`)
+    if (!listed) for (const i of items.filter((i) => i.held)) yield* Console.log(`${heldHint ? "" : "\n"}${keyOf(i)} is held by the catalog: ${i.held}`)
 })
 
 export const upgrade = Command.make(

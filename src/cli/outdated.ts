@@ -34,6 +34,18 @@ const followNote = (r: FollowRow) =>
 export const serverNote = (r: ServerRow) =>
   r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago`
 
+/** A pending change by the path the user sees: plugin/part, or servers/<id>.json. */
+export const pendingKey = (r: SkillRow | AddedRow | ManifestRow | ServerRow) =>
+  r.kind === "server" ? `servers/${r.id}.json` : r.kind === "added" ? `${r.plugin}/${r.to}` : r.kind === "manifest" ? `${r.plugin}/plugin.json` : `${r.plugin}/${r.part}`
+
+/** What needs review, and the commands that read it and apply it by name (`upgrade` takes plugin and server names). */
+export const reviewHint = (rows: ReadonlyArray<SkillRow | AddedRow | ManifestRow | ServerRow>, { read = true } = {}) => {
+  const names = [...new Set(rows.map((r) => (r.kind === "server" ? r.id : r.plugin)))]
+  const keys = rows.map(pendingKey)
+  const shown = keys.length > 4 ? `${keys.slice(0, 4).join(", ")} and ${keys.length - 4} more` : keys.join(", ")
+  return `Needs review: ${shown}. ${read ? "Read it: `tbx upgrade --preview --diff`; then apply" : "Apply"} what you approve, by plugin or server name: \`tbx upgrade --reviewed ${names.join(" ")}\`.`
+}
+
 const catalogNote = (r: CatalogRow) => {
   if (r.state === "no-entry") return "not in the catalog"
   if (r.state === "no-commit") return "the entry has no listing (upstream.json) and no review with a commit"
@@ -48,7 +60,7 @@ const catalogNote = (r: CatalogRow) => {
   if (r.changed?.length) notes.push(`${r.changed.length} changed (${nameList(r.changed)})`)
   if (r.license?.length) notes.push(`license file changed (${r.license.join(", ")})`)
   if (r.otherFiles) notes.push(`${r.otherFiles} other files changed`)
-  return `${notes.join("; ")}${drift}; re-read what matters (\`tbx catalog refresh\`, \`tbx catalog reviewed\`)`
+  return `${notes.join("; ")}${drift}; the review pass re-reads what matters (\`tbx catalog refresh\`, \`tbx catalog reviewed\`)`
 }
 
 const approvalNote = (r: ApprovalRow) =>
@@ -82,20 +94,22 @@ const printCuration = (rows: ReadonlyArray<Row>) =>
     if (!catalog.length && !approvals.length) return
     yield* Console.log(`\n${CURATION}:`)
     for (const r of catalog) yield* Console.log(`catalog      ${r.source}\t${r.reviewed ?? ""}${r.latest && r.state !== "current" ? `..${r.latest}` : ""}\t${catalogNote(r)}`)
-    if (approvals.length) yield* Console.log("Approved without reading (an upgrade moved the approval; read them, then `tbx catalog reviewed` and `tbx catalog allow`):")
+    if (approvals.length) yield* Console.log("Approved without reading (an upgrade moved the approval; the review pass reads them and records it with `tbx catalog reviewed` and `tbx catalog allow`):")
     for (const r of approvals) yield* Console.log(`  ${r.source}:${r.path}\t${approvalNote(r)}`)
   })
 
 const CURATION = "For the catalog review pass (upgrades do not need it)"
+const APPLY_READY = "Apply what is ready: `tbx upgrade` (it asks first; `--yes` once the user approved)."
 
 /** The outcome and the next commands. `details` adds the pointer to `tbx outdated` and the catalog notes `update` would otherwise hide. */
 export const summary = (rows: ReadonlyArray<Row>, details = true) => {
-  const count = (c: string) => rows.filter((r) => (r.kind === "skill" || r.kind === "server" || r.kind === "added" || r.kind === "manifest") && r.class === c).length
-  const ready = count("ready"), review = count("review")
+  const pending = rows.filter((r): r is SkillRow | AddedRow | ManifestRow | ServerRow => r.kind === "skill" || r.kind === "server" || r.kind === "added" || r.kind === "manifest")
+  const toReview = pending.filter((r) => r.class === "review")
+  const ready = pending.filter((r) => r.class === "ready").length, review = toReview.length
   const parts = ([[ready, "ready"], [review, review === 1 ? "needs review" : "need review"]] as const).filter(([n]) => n)
   const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}.${details ? " Details: `tbx outdated`." : ""}` : "The collection is up to date with upstream."]
-  if (ready) out.push(`Apply what is ready: \`tbx upgrade\`.`)
-  if (review) out.push(`What needs review: read it with \`tbx upgrade --preview --diff\`, then apply it with \`tbx upgrade --reviewed [<plugin-or-server>...]\`.`)
+  if (ready) out.push(APPLY_READY)
+  if (review) out.push(reviewHint(toReview))
   const adapters = rows.filter((r) => r.kind === "adapter" && r.state === "newer")
   if (adapters.length) out.push(`Vendor installers changed: ${adapters.map((r) => (r as { package: string }).package).join(", ")}; re-read them and update the adapters.`)
   if (details) {

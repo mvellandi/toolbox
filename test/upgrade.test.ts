@@ -61,12 +61,13 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   const preview = ok(["upgrade", "--preview"])
   assert.match(preview, /Ready:\n {2}\+ p2\/skills\/helper {2}up [0-9a-f]{7}\.\.[0-9a-f]{7} {2}text only/)
   assert.match(preview, /Needs review:\n {2} {2}p1\/skills\/tdd .*files other than Markdown changed: new\.sh\n {2} {2}servers\/tool\.json {2}@example\/tool 1\.0\.0\.\.1\.1\.0/)
-  assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\./)
+  assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\.\nApply them: `tbx upgrade` \(it asks first; `--yes` once the user approved\)\.\nNeeds review: p1\/skills\/tdd, servers\/tool\.json\. Read it: `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed p1 tool`\.\n/)
   assert.match(ok(["upgrade"]), /Not applied: no terminal to confirm\. After the user approves, rerun with --yes\./)
 
   const applied = ok(["upgrade", "--yes"])
   const head = git(up, ["rev-parse", "HEAD"])
-  assert.match(applied, /p2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}\np2 is now 0\.1\.1\./)
+  assert.match(applied, /^\np2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}\np2 is now 0\.1\.1\./, "with --yes the outcome comes first, without the lists")
+  assert.match(applied, /\nNot applied\. Needs review: p1\/skills\/tdd, servers\/tool\.json\. Read it: .*`tbx upgrade --reviewed p1 tool`\.\n$/)
   assert.match(applied, /Committed [0-9a-f]+ \(undo: `git -C .* revert HEAD`\)\. Push when you are ready; tbx never pushes\./)
   assert.match(applied, /Projects get this with `tbx sync` in each project that uses toolbox all\./)
   // The confirmed upgrade moved helper's approval past an input nobody read; outdated keeps saying so.
@@ -83,8 +84,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.notEqual(git(remote, ["rev-parse", "main"]), git(coll, ["rev-parse", "HEAD"]), "nothing was pushed")
 
   const serverOnly = ok(["upgrade", "tool"])
-  assert.match(serverOnly, /Inspect changes: `tbx upgrade --preview --diff`/)
-  assert.match(serverOnly, /After reading: `tbx upgrade --reviewed`/)
+  assert.match(serverOnly, /Nothing to apply\.\nNeeds review: servers\/tool\.json\. Read it: `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed tool`\.\n$/)
   assert.doesNotMatch(serverOnly, /Review eligible parts/)
 
   // What needs review is applied after review, servers too (the file keeps its layout).

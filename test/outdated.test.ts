@@ -97,7 +97,7 @@ test("outdated: classes from the source cache: ready, needs review, kept; server
   const text = tbx(["outdated", "--store", s.store], { HOME: s.home }).stdout
   assert.match(text, /^ready {8}p1\/skills\/alpha\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\ttext only\n/)
   assert.match(text, /\nnot fetched {2}never\trun `tbx update`\n/)
-  assert.match(text, /\nUpgradable: 1 ready, 3 need review\.\nApply what is ready: `tbx upgrade`\.\nWhat needs review: read it with `tbx upgrade --preview --diff`, then apply it with `tbx upgrade --reviewed \[<plugin-or-server>\.\.\.\]`\.\n/)
+  assert.match(text, /\nUpgradable: 1 ready, 3 need review\.\nApply what is ready: `tbx upgrade` \(it asks first; `--yes` once the user approved\)\.\nNeeds review: p1\/skills\/beta, p1\/skills\/gamma, servers\/tool\.json\. Read it: `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed p1 tool`\.\n/)
   assert.match(text, /\nFor the catalog review pass \(upgrades do not need it\):\ncatalog {6}up\t/)
   assert.doesNotMatch(text, /^up to date /m)
 })

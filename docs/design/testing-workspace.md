@@ -138,3 +138,5 @@ Same task and model, three runs: all passed, in 7 to 9 calls, reading 7,800 to 9
 7. `upgrade --preview` ends without the command that applies what it marked (`--yes` once the user approved).
 8. After applying, `upgrade --yes` repeats the Ready and Needs review lists before the outcome, and says nothing about what is still held.
 9. `outdated` after an upgrade still prints the full catalog section; "nothing to do now" in `upgrade` and "read them, then `tbx catalog reviewed`" in `outdated` read as a contradiction.
+
+Fixed after the second trial: what needs review is listed by path, with the command that applies it by name (`tbx upgrade --reviewed p1 tool`); `upgrade --preview` ends with the command that applies what it marked; `upgrade --yes` leads with what it applied, then names what is still held (for review, or by the catalog); every apply hint says that `tbx upgrade` asks first and takes `--yes` once the user approved. For 9, `outdated` keeps its catalog section, since docs/design/catalog-listing.md has it list unread approvals on every run, but the section now says the review pass does the reading, in line with `upgrade`'s "nothing to do now".
