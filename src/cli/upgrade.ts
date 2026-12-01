@@ -362,12 +362,12 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     const moved = new Map<string, CatalogEntry>()
     const unread: Array<string> = []
     const modelRead: Array<string> = []
-    const moveApproval = (id: string, partPath: string, to: { input: string; commit?: string }, recommended = false) => {
+    const moveApproval = (label: string, id: string, partPath: string, to: { input: string; commit?: string }, recommended = false) => {
       const entry = moved.get(id) ?? catalog.entries.get(id)?.entry
       if (!entry || entry.parts[partPath]?.decision?.input === to.input) return
       const next = movedApproval(entry, partPath, { ...to, date: today })
       moved.set(id, next)
-      if (next.parts[partPath]?.decision?.basis === "upgrade") (recommended ? modelRead : unread).push(`${id}:${partPath}`)
+      if (next.parts[partPath]?.decision?.basis === "upgrade") (recommended ? modelRead : unread).push(label)
     }
     // A plugin the collection follows: added folders become parts; a new description goes into its plugin.json.
     for (const i of apply) {
@@ -404,7 +404,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         ...(i.proposal?.short && r.recipe.summaries?.[name] !== undefined && { summaries: { ...r.recipe.summaries, [name]: i.proposal.short } })
       }
       next = next.map((x) => (x.plugin === i.plugin ? { ...x, recipe } : x))
-      moveApproval(i.source, partOf(i).path, { input: `git:${tree.value}`, commit: at.head }, i.recommended === true)
+      moveApproval(title(i), i.source, partOf(i).path, { input: `git:${tree.value}`, commit: at.head }, i.recommended === true)
       touched.add(i.plugin)
       report.push(i.upstream === "unchanged" ? `${title(i)}: commit ${i.latest} recorded (skill unchanged)` : `${title(i)}: ${i.commit}..${i.latest}`)
       if (i.proposal?.description) report.push(`  new description for ${name} (from the reviewer)`)
@@ -433,15 +433,16 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         const from = JSON.stringify(i.arg), to = JSON.stringify(`${i.package}@${i.latest}`)
         const out = text.split(from).length === 2 ? text.replace(from, to) : jsonText(JSON.parse(text.replaceAll(from, to)))
         writes.push({ path: `servers/${f}`, data: out })
-        moveApproval(i.id, SERVER_PART, { input: serverInput(JSON.parse(out) as { server: unknown; env?: unknown }) })
+        moveApproval(title(i), i.id, SERVER_PART, { input: serverInput(JSON.parse(out) as { server: unknown; env?: unknown }) })
         report.push(`${title(i)}: ${i.package} ${i.pinned}..${i.latest}`)
       }
     }
     writes.push(...[...moved.values()].map(entryWrite))
     yield* applyWrites(s.root, writes)
     yield* Console.log(`\n${report.join("\n")}`)
-    if (unread.length) yield* Console.log(`\nApproved without reading (the approval moved with this upgrade; \`tbx outdated\` lists them until a review):\n  ${unread.join("\n  ")}`)
-    if (modelRead.length) yield* Console.log(`\nRecommended by the reviewer, not read by you (recorded like an unread upgrade until model approvals exist; \`tbx outdated\` lists them):\n  ${modelRead.join("\n  ")}`)
+    // Not a task: the catalog review pass reads these later (`tbx outdated` lists them until then).
+    if (unread.length) yield* Console.log(`\nThe catalog records these as approved without reading until its review pass (nothing to do now): ${unread.join(", ")}.`)
+    if (modelRead.length) yield* Console.log(`\nRecommended by the reviewer, not read by you; the catalog records these as approved without reading until its review pass: ${modelRead.join(", ")}.`)
 
     if (commit) {
       const changed = (yield* git.run(s.root, ["status", "--porcelain", "--", "plugins", "servers", "catalog"])).stdout.split("\n").filter(Boolean).map((l) => l.slice(3)).filter((f) => !dirty.includes(f))

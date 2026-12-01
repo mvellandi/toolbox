@@ -97,7 +97,8 @@ test("outdated: classes from the source cache: ready, needs review, kept; server
   const text = tbx(["outdated", "--store", s.store], { HOME: s.home }).stdout
   assert.match(text, /^ready {8}p1\/skills\/alpha\tup [0-9a-f]{7}\.\.[0-9a-f]{7}\ttext only\n/)
   assert.match(text, /\nnot fetched {2}never\trun `tbx update`\n/)
-  assert.match(text, /\nUpgradable: 1 ready, 3 need review\. Apply: `tbx upgrade`\./)
+  assert.match(text, /\nUpgradable: 1 ready, 3 need review\.\nApply what is ready: `tbx upgrade`\.\nWhat needs review: read it with `tbx upgrade --preview --diff`, then apply it with `tbx upgrade --reviewed \[<plugin-or-server>\.\.\.\]`\.\n/)
+  assert.match(text, /\nFor the catalog review pass \(upgrades do not need it\):\ncatalog {6}up\t/)
   assert.doesNotMatch(text, /^up to date /m)
 })
 

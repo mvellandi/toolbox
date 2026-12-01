@@ -70,7 +70,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(applied, /Committed [0-9a-f]+ \(undo: `git -C .* revert HEAD`\)\. Push when you are ready; tbx never pushes\./)
   assert.match(applied, /Projects get this with `tbx sync` in each project that uses toolbox all\./)
   // The confirmed upgrade moved helper's approval past an input nobody read; outdated keeps saying so.
-  assert.match(applied, /Approved without reading .*\n {2}up:skills\/helper\n/)
+  assert.match(applied, /\nThe catalog records these as approved without reading until its review pass \(nothing to do now\): p2\/skills\/helper\.\n/)
   const entry = JSON.parse(fs.readFileSync(path.join(coll, "catalog/up/entry.json"), "utf8"))
   assert.deepEqual([entry.parts["skills/helper"].decision.basis, entry.parts["skills/helper"].decision.commit, entry.parts["skills/helper"].review.commit === head], ["upgrade", head, false])
   assert.match(ok(["outdated"]), /Approved without reading .*\n {2}up:skills\/helper\tapproved \d{4}-\d{2}-\d{2} at [0-9a-f]{7}; last read 2026-11-01 at [0-9a-f]{7}/)
@@ -92,7 +92,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(reviewed, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
   assert.match(reviewed, /servers\/tool\.json: @example\/tool 1\.0\.0\.\.1\.1\.0/)
   assert.match(fs.readFileSync(path.join(coll, "servers/tool.json"), "utf8"), /"-y",\n {6}"@example\/tool@1\.1\.0"/)
-  assert.match(reviewed, /tool:server/, "the server's approval moved with its pin")
+  assert.match(reviewed, /approved without reading until its review pass \(nothing to do now\): p1\/skills\/tdd, servers\/tool\.json\./, "the server's approval moved with its pin")
   const checked = run(["check"])
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
   assert.match(ok(["upgrade"]), /^Up to date\./)
@@ -226,7 +226,7 @@ console.log(JSON.stringify({ items: [{ id: "p1/skills/tdd", recommendation: "app
   const sent = ok(["upgrade", "--review", "--yes", "p1"])
   assert.match(sent, /p1\/skills\/tdd: APPLY: Fine\./)
   assert.match(sent, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
-  assert.match(sent, /Recommended by the reviewer, not read by you[^\n]*\n {2}up:skills\/tdd/)
+  assert.match(sent, /Recommended by the reviewer, not read by you[^\n]*: p1\/skills\/tdd\./)
 })
 
 test("upgrade --review with a model provider: a decision per item, escalation when unsure or for code, no tools, no data collection, and only apply is applied", async () => {

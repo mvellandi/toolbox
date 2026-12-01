@@ -68,28 +68,42 @@ const printRows = (rows: ReadonlyArray<Row>) =>
       yield* Console.log(`${CLASS_WORD[r.class === "unknown" ? "current" : r.class]!.padEnd(12)} servers/${r.id}.json\t${r.package}@${r.pinned}\t${serverNote(r)}`)
     }
     for (const r of of("source")) yield* Console.log(`not fetched  ${r.source}\trun \`tbx update\``)
-    for (const r of of("catalog").filter((r) => r.state !== "current" || r.reviewDrift?.length)) {
-      yield* Console.log(`catalog      ${r.source}\t${r.reviewed ?? ""}${r.latest && r.state !== "current" ? `..${r.latest}` : ""}\t${catalogNote(r)}`)
-    }
-    const approvals = of("approval")
-    if (approvals.length) yield* Console.log("\nApproved without reading (an upgrade moved the approval; review them, then `tbx catalog reviewed` and `tbx catalog allow`):")
-    for (const r of approvals) yield* Console.log(`  ${r.source}:${r.path}\t${approvalNote(r)}`)
     for (const r of of("adapter").filter((r) => r.state !== "current")) {
-      const note = r.state === "newer" ? `newer installer: ${r.latest}; re-read it and update the adapter (docs/sources.md, paid sources)` : r.state === "current" ? "installer unchanged" : "npm not checked"
+      const note = r.state === "newer" ? `newer installer: ${r.latest}; re-read it and update the adapter` : r.state === "current" ? "installer unchanged" : "npm not checked"
       yield* Console.log(`adapter      ${r.source}\t${r.package}@${r.readVersion}\t${note}`)
     }
   })
 
+/** Catalog notes for the review pass, after the upgrade summary: an upgrade never needs them. */
+const printCuration = (rows: ReadonlyArray<Row>) =>
+  Effect.gen(function*() {
+    const catalog = rows.filter((r): r is CatalogRow => r.kind === "catalog" && (r.state !== "current" || !!r.reviewDrift?.length))
+    const approvals = rows.filter((r): r is ApprovalRow => r.kind === "approval")
+    if (!catalog.length && !approvals.length) return
+    yield* Console.log(`\n${CURATION}:`)
+    for (const r of catalog) yield* Console.log(`catalog      ${r.source}\t${r.reviewed ?? ""}${r.latest && r.state !== "current" ? `..${r.latest}` : ""}\t${catalogNote(r)}`)
+    if (approvals.length) yield* Console.log("Approved without reading (an upgrade moved the approval; read them, then `tbx catalog reviewed` and `tbx catalog allow`):")
+    for (const r of approvals) yield* Console.log(`  ${r.source}:${r.path}\t${approvalNote(r)}`)
+  })
+
+const CURATION = "For the catalog review pass (upgrades do not need it)"
+
+/** The outcome and the next commands. `details` adds the pointer to `tbx outdated` and the catalog notes `update` would otherwise hide. */
 export const summary = (rows: ReadonlyArray<Row>, details = true) => {
   const count = (c: string) => rows.filter((r) => (r.kind === "skill" || r.kind === "server" || r.kind === "added" || r.kind === "manifest") && r.class === c).length
-  const parts = ([[count("ready"), "ready"], [count("review"), count("review") === 1 ? "needs review" : "need review"]] as const).filter(([n]) => n)
-  const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length
-  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}. ${details ? "Details: `tbx outdated`; apply" : "Apply"}: \`tbx upgrade\`.` : "The collection is up to date with upstream."]
-  if (stale) out.push(`Catalog: ${stale} ${stale === 1 ? "entry is" : "entries are"} older than upstream (the monthly pass re-reads them; docs/sources.md, "Reviews").`)
-  const unread = rows.filter((r) => r.kind === "approval").length
-  if (unread) out.push(`Approved without reading: ${unread} ${unread === 1 ? "part" : "parts"} (an upgrade moved the approval; \`tbx catalog --basis upgrade --parts\`).`)
+  const ready = count("ready"), review = count("review")
+  const parts = ([[ready, "ready"], [review, review === 1 ? "needs review" : "need review"]] as const).filter(([n]) => n)
+  const out = [parts.length ? `Upgradable: ${parts.map(([n, w]) => `${n} ${w}`).join(", ")}.${details ? " Details: `tbx outdated`." : ""}` : "The collection is up to date with upstream."]
+  if (ready) out.push(`Apply what is ready: \`tbx upgrade\`.`)
+  if (review) out.push(`What needs review: read it with \`tbx upgrade --preview --diff\`, then apply it with \`tbx upgrade --reviewed [<plugin-or-server>...]\`.`)
   const adapters = rows.filter((r) => r.kind === "adapter" && r.state === "newer")
   if (adapters.length) out.push(`Vendor installers changed: ${adapters.map((r) => (r as { package: string }).package).join(", ")}; re-read them and update the adapters.`)
+  if (details) {
+    const stale = rows.filter((r) => r.kind === "catalog" && r.state === "newer").length
+    const unread = rows.filter((r) => r.kind === "approval").length
+    const notes = [stale && `${stale} ${stale === 1 ? "entry" : "entries"} older than upstream`, unread && `${unread} ${unread === 1 ? "part" : "parts"} approved without reading`].filter(Boolean)
+    if (notes.length) out.push(`${CURATION}: ${notes.join(", ")} (\`tbx outdated\`).`)
+  }
   return out.join("\n")
 }
 
@@ -104,5 +118,6 @@ export const outdated = Command.make(
     }
     yield* printRows(rows)
     yield* Console.log(summary(rows, false))
+    yield* printCuration(rows)
   }, perCollection({ writable: true }))
 ).pipe(Command.withDescription("What changed upstream since each import, from the source cache (no network)"))

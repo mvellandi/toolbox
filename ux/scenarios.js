@@ -48,7 +48,7 @@ export const scenarios = [
       name: "Failed source reported",
       description: "the first complete screen where the summary names the source that could not be fetched and the next step",
       visible: ["not fetched", "Upgradable"],
-      reads: { "Fetched": "Fetched", "Failure": "not fetched", "Next step": "Upgradable" }
+      reads: { "Fetched": "Fetched", "Failure": "not fetched", "Outcome": "Upgradable", "Next step": "Apply what is ready" }
     }]
   }
 ]
