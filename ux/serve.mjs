@@ -16,6 +16,9 @@ const files = {
 }
 function route(url) {
   if (Object.hasOwn(files, url)) return files[url]
+  if (url === "/agent/index.json") return [path.join(dir, ".agent/index.json"), "application/json"]
+  const run = /^\/agent\/([a-z0-9-]+)\/(summary\.json|calls\.jsonl|transcript\.jsonl)$/.exec(url)
+  if (run) return [path.join(dir, ".agent", run[1], run[2]), run[2].endsWith(".json") ? "application/json" : "application/jsonl"]
   const match = /^\/(candidate|baseline)\/([a-z0-9-]+\.cast|recordings\.json)$/.exec(url)
   if (!match) return undefined
   return [path.join(sets[match[1]], match[2]), match[2].endsWith(".cast") ? "application/x-asciicast" : "application/json"]

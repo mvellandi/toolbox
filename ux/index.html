@@ -5,7 +5,7 @@
   <main>
     <header>
       <h1>tbx terminal review</h1>
-      <nav class="views" aria-label="View"><button id="view-playback" aria-pressed="true">Playback</button><button id="view-compare" aria-pressed="false">Compare with baseline</button></nav>
+      <nav class="views" aria-label="View"><button id="view-playback" aria-pressed="true">Playback</button><button id="view-compare" aria-pressed="false">Compare with baseline</button><button id="view-agent" aria-pressed="false">Agent journeys</button></nav>
       <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
     </header>
     <section id="playback">
@@ -16,6 +16,10 @@
     <section id="compare" hidden>
       <div class="controls"><label>Recording <select id="compare-recording"></select></label><label>Checkpoint <select id="compare-action"></select></label></div>
       <div id="compare-result" aria-live="polite"></div>
+    </section>
+    <section id="agent" hidden>
+      <div class="controls"><label>Run <select id="agent-run"></select></label></div>
+      <div id="agent-result" aria-live="polite"></div>
     </section>
   </main>
   <script type="module" src="/app.js"></script>

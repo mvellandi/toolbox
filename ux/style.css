@@ -40,3 +40,29 @@ body[data-theme="light"] .terminal-title { color: #59636e; }
 .pane-title { font-size: 1rem; }
 .pane-meta, .pane-status { font-size: .8rem; color: #aeb8c3; overflow-wrap: anywhere; }
 body[data-theme="light"] .pane-meta, body[data-theme="light"] .pane-status { color: #59636e; }
+
+.views button + button { border-left: 0; }
+.views button:not(:first-child):not(:last-child) { border-radius: 0; }
+h2 { font-size: 1.05rem; margin: 2rem 0 .8rem; }
+.facts { display: grid; grid-template-columns: 11rem 1fr; gap: .45rem 1rem; margin: 0; padding: .9rem 1rem; background: #fff; border: 1px solid #cdd4db; border-radius: 6px; font-size: .9rem; }
+.facts dt { font-weight: 600; }
+.facts dd { margin: 0; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; }
+.step { background: #fff; border: 1px solid #cdd4db; border-radius: 6px; padding: .8rem 1rem; font-size: .9rem; }
+.step.said { background: transparent; border-style: dashed; }
+.step.said p { margin: 0; color: #24292f; white-space: pre-wrap; }
+.step.refused { border-color: #d4a72c; }
+.who { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: #59636e; margin-bottom: .4rem; }
+.command { display: block; font: 13px ui-monospace, monospace; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.output, .answer { margin: .6rem 0 0; padding: .7rem .8rem; max-height: 22rem; overflow: auto; background: #171a20; color: #e6edf3; border-radius: 6px; font: 12.5px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { max-height: none; background: #fff; color: #24292f; border: 1px solid #cdd4db; font-family: system-ui, sans-serif; font-size: .9rem; }
+.calls { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .4rem; font: 12.5px ui-monospace, monospace; color: #59636e; }
+.seq { color: #24292f; font-weight: 600; }
+.findings { list-style: none; margin: .3rem 0 0; padding: 0; display: grid; gap: .3rem; font: .85rem system-ui, sans-serif; color: #24292f; }
+.finding { padding: .45rem .6rem; border-left: 3px solid #8c959f; background: #f6f8fa; }
+.finding.major { border-left-color: #cf222e; }
+.finding.major .tag { background: #cf222e; }
+.finding.minor .tag { background: #59636e; }
+.finding .tag { margin: 0 .3rem 0 0; }
+.suggestion { margin-top: .25rem; color: #59636e; }
+body[data-theme="light"] .output { background: #f6f8fa; color: #24292f; }

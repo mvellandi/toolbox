@@ -39,6 +39,7 @@
     "ux:baseline": "node ux/baseline.mjs",
     "ux:serve": "node ux/serve.mjs",
     "ux:compare": "node ux/compare.mjs",
+    "ux:agent": "npm run build && node ux/agent/run.ts",
     "ux": "npm run ux:capture && node ux/serve.mjs"
   },
   "dependencies": {

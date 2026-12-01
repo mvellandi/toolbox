@@ -53,7 +53,7 @@ A step waits until the output since the previous step contains `waitFor`, then w
 
 ## Agent journeys: the call log
 
-A trial gives a real agent one task in a throwaway project. The agent's only tool is a shell restricted to `tbx`. A `tbx` wrapper on its PATH runs the real bundle against the fixture world and appends one JSON line per call to `calls.jsonl`:
+A trial gives a real agent one task in an empty project folder. The agent's only tool is a shell, allowed to run `tbx`. Claude Code also lets it run its own read-only commands (`ls`, `head`, `grep`); everything else is refused, and the refusals are logged. A `tbx` wrapper on its PATH runs the real bundle against the fixture world and appends one JSON line per call to `calls.jsonl`:
 
 ```json
 { "seq": 1, "at": 3.2, "argv": ["status"], "cwd": "<project>", "exit": 0, "ms": 410, "stdout": "...", "stderr": "" }
@@ -80,3 +80,15 @@ Mature frameworks exist, and the formats above are kept close to them so moving 
 - **promptfoo** suits prompt and model comparisons like layer 1. Its simulated user speaks a chat protocol, not a shell.
 
 Not adopted yet. tbx is Node, its fixtures are local and offline, and one trial does not justify Python, containers and a second toolchain. Revisit when layer 4 has more than about five tasks, or runs several harnesses, or needs many runs in parallel. A layer-4 task here is already an instruction, a fixture setup and an outcome check, which is Harbor's task shape.
+
+## First trial (2026-12-01)
+
+Task `apply-ready`, Claude Code with Sonnet, three runs (plus one with Haiku): every run passed, in 7 or 8 tbx calls, reading 7,000 to 13,000 characters of tbx output, at about $0.04 per run. Findings the judge made in at least two of the three Sonnet runs:
+
+1. After `upgrade --yes` applies a ready change, "Approved without reading … `up:skills/helper`" contradicts "ready, needs no review", uses an id seen nowhere else, and gives no command. Agents relayed it as something the user must act on (3 of 3).
+2. The `catalog` line in `outdated` and `update` (and the repeated Catalog footer) is not part of the upgrade decision; agents passed its `tbx catalog refresh` and `reviewed` commands on to the user (3 of 3).
+3. "Apply: `tbx upgrade`" does not say it applies only what is ready, nor how to read what needs review (`--diff`) or apply one plugin (3 of 3).
+4. The top-level help is long and does not point to the update and upgrade flow; agents read it, often twice or cut short (3 of 3).
+5. A server update "needs review" without saying why, and its diff is only a link to npm (2 of 3).
+
+The first runs also showed a fixture gap, since fixed: the collection was not a Git repository, so `upgrade` could not commit.

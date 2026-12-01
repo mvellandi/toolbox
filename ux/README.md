@@ -23,6 +23,14 @@ Two capture settings exercise the comparison: `UX_STARTUP_DELAY=1.5` starts each
 
 What a comparison shows: the two screens at the matching moment and the time each took to get there. What it does not show: a checkpoint is recognized by fixture text (and, for a selection, OpenTUI's marker), so a candidate that changes that text reads as never reaching the checkpoint, and its final screen is the place to look. The times include the injected or real startup delay and the PTY's scheduling; a few milliseconds between key and redraw is not a measured rendering latency. The PTY still does not answer capability queries, so both sides show OpenTUI's fallback behavior.
 
+## Agent journeys
+
+`npm run ux:agent` gives a real agent (Claude Code in print mode, `--model sonnet` by default) a task from `ux/agent/tasks.js` in a fresh fixture, then checks the collection to decide the outcome and lets a second model judge tbx's responses against the rubric in `docs/design/testing-workspace.md`. It calls models, so run it deliberately: a run costs a few cents (about $0.04 for the agent with Sonnet on the first task, plus the judge). `--runs 3` repeats it; agents vary, so read several runs before trusting a finding. `--no-judge` skips the judge, and `--judge-model` picks its model.
+
+The agent starts cold: no skills, settings or MCP servers of yours, an empty project folder, and only a shell. A `tbx` wrapper on its PATH runs the bundle against the fixture and logs every call. Claude Code also lets it run its own read-only commands such as `ls` and `head`, which can read files outside the fixture; other commands are refused and counted.
+
+Each run is kept in `ux/.agent/<run>/`: `summary.json` (outcome, metrics, final answer, findings), `calls.jsonl` (every tbx call with its output) and `transcript.jsonl` (the agent's stream). The workstation's Agent journeys view shows a run as the agent lived it: its text, each command with the output it saw, the tbx calls inside it, and the judge's findings on those calls.
+
 ## Review notes
 
 - The failed fetch spends about two seconds retrying. Printing the source name before each fetch makes the wait identifiable. Git's trailing “and the repository exists” is a poor diagnostic in the final summary and deserves a separate error-reporting fix.

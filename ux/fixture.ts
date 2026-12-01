@@ -1,4 +1,4 @@
-// The synthetic world every workstation run uses: a disposable collection, a local Git upstream with
+// The synthetic world every workstation run uses: a disposable collection (a Git repository), a local Git upstream with
 // one new commit, a stub npm registry and a throwaway HOME. Nothing real is read or changed.
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -45,6 +45,10 @@ export function buildFixture(root: string): Fixture {
   git(up, ["add", "-A"])
   git(up, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "v2"])
   run(["update"])
+  // A collection is a Git repository in real use: upgrade commits its changes there.
+  git(collection, ["init", "-q"])
+  git(collection, ["add", "-A"])
+  git(collection, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture"])
   const pending = path.join(root, "pending.json")
   fs.writeFileSync(pending, run(["outdated", "--json"]))
   return { root, collection, home, env, pending, run }

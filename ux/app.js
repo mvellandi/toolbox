@@ -4,6 +4,7 @@ import "@wterm/dom/css"
 import "./style.css"
 import { findCheckpoint, keyLabel, parseCast } from "./replay.js"
 import { scenario } from "./scenarios.js"
+import { agentRuns, renderRun } from "./agent-view.js"
 
 const $ = id => document.getElementById(id)
 const wasmPath = "/ghostty-vt.wasm"
@@ -126,7 +127,7 @@ const comparable = candidate.recordings.filter(item => checkpointsOf(item).lengt
 for (const item of comparable) recordingSelect.add(new Option(item.title, item.file))
 let comparison = 0, compareTerminals = []
 
-function fillActions() {
+function fillCheckpoints() {
   const item = comparable[recordingSelect.selectedIndex]
   checkpointSelect.replaceChildren(...(item ? checkpointsOf(item).map(checkpoint => new Option(checkpoint.name, checkpoint.id)) : []))
 }
@@ -197,35 +198,45 @@ async function compare() {
     for (const event of side.session.events.slice(0, side.found.count)) if (event.type === "o") term.write(event.data)
   }
 }
-recordingSelect.onchange = () => { fillActions(); compare() }
+recordingSelect.onchange = () => { fillCheckpoints(); compare() }
 checkpointSelect.onchange = compare
 
 // Views
 
 let playbackLoaded = false
+const runSelect = $("agent-run"), runs = await agentRuns()
+for (const run of runs) runSelect.add(new Option(`${run.title} · ${run.model} · ${run.passed ? "passed" : "failed"} · ${run.at.slice(0, 16).replace("T", " ")} UTC`, run.id))
+function showRun() {
+  if (!runs.length) { $("agent-result").replaceChildren(el("p", { className: "notice" }, "No agent runs yet. Run npm run ux:agent (it calls models), then reload.")); return }
+  history.replaceState(null, "", `#agent/${runSelect.value}`)
+  return renderRun($("agent-result"), runSelect.value)
+}
+runSelect.onchange = showRun
 function show(view) {
-  $("playback").hidden = view !== "playback"
-  $("compare").hidden = view !== "compare"
-  $("view-playback").setAttribute("aria-pressed", String(view === "playback"))
-  $("view-compare").setAttribute("aria-pressed", String(view === "compare"))
-  if (view === "compare") {
+  for (const name of ["playback", "compare", "agent"]) {
+    $(name).hidden = view !== name
+    $(`view-${name}`).setAttribute("aria-pressed", String(view === name))
+  }
+  if (view !== "playback") {
     pause()
     if (session) controls()
-    return compare()
+    return view === "compare" ? compare() : showRun()
   }
   history.replaceState(null, "", location.pathname)
   if (!playbackLoaded) { playbackLoaded = true; return load() }
 }
 $("view-playback").onclick = () => show("playback")
 $("view-compare").onclick = () => show("compare")
+$("view-agent").onclick = () => show("agent")
 theme.onchange = () => {
   document.body.dataset.theme = theme.value
   for (const host of document.querySelectorAll("[data-terminal]")) host.classList.toggle("theme-light", theme.value === "light")
 }
 
 const [view, file, checkpointId] = location.hash.slice(1).split("/")
+if (view === "agent" && runs.some(run => run.id === file)) runSelect.value = file
 const start = comparable.findIndex(item => item.file === file)
 if (start >= 0) recordingSelect.selectedIndex = start
-fillActions()
+fillCheckpoints()
 if (checkpointId && [...checkpointSelect.options].some(option => option.value === checkpointId)) checkpointSelect.value = checkpointId
-await show(view === "compare" ? "compare" : "playback")
+await show(["compare", "agent"].includes(view) ? view : "playback")
