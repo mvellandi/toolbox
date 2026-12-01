@@ -82,6 +82,30 @@ Results go to `test/.results/agents/<run>/` (not committed). The workstation's A
 
 The first trial uses Claude Code (`claude -p`), with no user settings, MCP servers or session saved, and one simple task, run three times. The agent starts cold: it knows the tool's name and nothing else, so the trial measures how well the CLI explains itself. A later variant gives it tbx's own agent skill, to measure the skill as well.
 
+## Proposed: trial report, a baseline for trials, three more tasks
+
+Status: proposed 2026-12-01 for the owner's review; nothing here is built.
+
+**Why.** Judging whether a fix helped meant reading six transcripts and counting findings by hand ("3 of 3"). Agents vary between runs, so one run proves little, and the cost numbers the runner already records (calls, characters read, turns, dollars) are never compared.
+
+**Run sets.** Runs started by one `ux:agent` command already share a stamp (`apply-ready-20261201-125542-1` to `-3`). `index.json` records it as `set`, and the report works on sets.
+
+**`npm run ux:agent:report -- [<set>] [--json]`** (no model calls). It defaults to the newest set. For each task and model it prints:
+
+- the pass rate, and the median and range of tbx calls, characters read, refused commands, turns and dollars;
+- the recurring findings: those that appear in at least two runs of the set, grouped by the command they name and the rubric line, with the number of runs, and one observation as the example. The judge's words vary, so the grouping uses the command and rubric line rather than the text. The command comes from the call's `argv`: the subcommand and its flags, without names, for example `upgrade --yes`. Findings seen in only one run are counted but not listed;
+- against a kept baseline set, the change in each median, and the groups that appeared or went away.
+
+`npm run ux:agent -- --keep <set>` keeps a set as the baseline for its task and model (`test/.results/agents/baseline.json`), like `ux:baseline` for screens. The report never fails a command: a trial's outcome is a fact, but its findings are a review.
+
+**Three more tasks**, each with a deterministic check of the fixture:
+
+1. `apply-reviewed-server`: "I've read the server update and approve it; apply only that." Check: the server is pinned to 1.1.0, and `p1/skills/tdd` is still pending. It tests the `--reviewed <name>` form (finding 6).
+2. `failed-source`: uses the `missing-source` setup. "Bring the collection up to date, and tell me anything that went wrong." Check: the ready change is applied. The answer must also name the source `missing`, the one string check on an answer, since telling the user is the task.
+3. `apply-ready` with tbx's agent skill, as a condition rather than a task. It measures the skill against the cold start. **Open question:** how the skill reaches the agent without touching the real HOME. Claude Code reads the user's OAuth from HOME, and `--setting-sources ""` may also turn off project skills. This needs a check before it is built.
+
+That makes four tasks, close to the point (about five) where "Frameworks" says to look at Harbor or Inspect again.
+
 ## Frameworks
 
 Mature frameworks exist, and the formats above are kept close to them so moving later is cheap:
