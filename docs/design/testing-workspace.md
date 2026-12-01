@@ -121,6 +121,29 @@ New tasks, one run each:
 - `failed-source` passed the fixture check, and the agent did report the failure, but it named the repository path rather than the source id. The first version of the check required the id, so this run is recorded as failed; the check now accepts the URL too. Major findings: (12) in "cannot fetch missing: …" the id is buried in the sentence (here it even reads as an English word), and (13) `upgrade` says nothing about a source it could not fetch, so its result looks complete.
 - `apply-ready --skill` passed. The agent used `toolbox-curate`, read 5,400 characters of tbx output instead of about 8,300, and cost $0.072 instead of $0.037: the skill's own text costs more tokens than it saves on this task. No major findings. The skill led the agent to run `tbx check` and relay warnings unrelated to the task.
 
+Fixed after the third trial (wording only; findings 5, 10 to 13):
+
+- 12: a source that cannot be fetched reads ``not fetched: source `missing`: <reason>``, and says what depends on it: "No plugin uses it.", or "Used by p1, p2: compared with the copy fetched earlier, so newer upstream changes are missing."
+- 13: `upgrade` prints the same line at the top for a source its recipes use, and repeats it under the outcome ("Not fetched: `up` (see the top): changes upstream since the last fetch are not included."), also after "Up to date." and "Nothing to apply". In the trial's fixture the failed source is used by no plugin, so `upgrade` was right not to fetch it; `update` now says so.
+- 10: where `upgrade` has just listed the changes (the preview, "Nothing to apply"), the hint no longer repeats the paths: "Read what needs review (listed above): …". After `--yes` it is one line: "Not applied, needs review: p1/skills/tdd, servers/tool.json (`tbx upgrade --preview --diff`)."
+- 11: `upgrade` no longer prints "approved without reading". The commit body records it, and `outdated` lists it for the review pass, as the catalog design requires. The model-recommended list stays (docs/design/model-review.md).
+- "Nothing to apply." became "Nothing to apply without review." when something waits for review.
+- 5, the reason: a newer server reads "new package code, which tbx does not show", and `--diff` says why it always needs review and that tbx does not download packages. A real diff is a design choice, proposed below.
+
+## Server updates: a diff to read (proposed)
+
+Status: **proposed**, 2026-12-01, for the owner's review. Nothing here is built.
+
+Finding 5 recurs in every trial: a server update needs review, and the only thing to read is a link. npm can diff two published versions itself: `npm diff --diff=<pkg>@<pinned> --diff=<pkg>@<latest>` downloads both tarballs and prints a unified diff; `--diff-name-only` prints the changed files.
+
+- `upgrade --diff` (already a network command) shows, per server: the changed files (`--diff-name-only`), then the `package.json` diff, then the rest of the diff up to a cap (say 400 lines, with "N more lines: `npm diff …`" to read the whole). A bundled or minified package makes the full diff useless, so the file list and `package.json` come first.
+- Flags in the listing, from `package.json` of the new version: install scripts added or changed (`preinstall`, `install`, `postinstall`), dependencies added, `bin` changed. These are the changes that matter most for code that runs with the server's access.
+- `update` stays as it is (it records versions only); `outdated` stays offline. The diff is read when asked for, not cached.
+- `upgrade --review` could then send servers to the model reviewer too (the packet's diff), with the same cap and the same rule that nothing left out is recommended. That is a second step.
+- Cost: two tarball downloads per server per `--diff`; npm's own cache keeps repeats cheap. The fixture's fake package would need a local registry or a stub `npm` on PATH for the tests (the fixture already stubs `npm view`).
+
+Open question for the owner: show the whole capped diff in `--diff`, or only the file list, `package.json` and the flags, with the command for the rest?
+
 ## Frameworks
 
 Mature frameworks exist, and the formats above are kept close to them so moving later is cheap:

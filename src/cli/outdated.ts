@@ -32,18 +32,22 @@ const followNote = (r: FollowRow) =>
   r.state === "gone" ? `${r.path} is gone upstream; its parts show as removed` : r.state === "not-a-plugin" ? `${r.path} is no longer a plugin folder upstream` : `files of ${r.path} are not in the cache: run \`tbx update\``
 
 export const serverNote = (r: ServerRow) =>
-  r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago`
+  r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago; new package code, which tbx does not show`
+
+/** Why every newer server version needs review (decision of 2026-11-27). */
+export const SERVER_WHY = "A new version is new code that runs on the user's machine with the server's access, so it always needs review."
 
 /** A pending change by the path the user sees: plugin/part, or servers/<id>.json. */
 export const pendingKey = (r: SkillRow | AddedRow | ManifestRow | ServerRow) =>
   r.kind === "server" ? `servers/${r.id}.json` : r.kind === "added" ? `${r.plugin}/${r.to}` : r.kind === "manifest" ? `${r.plugin}/plugin.json` : `${r.plugin}/${r.part}`
 
 /** What needs review, and the commands that read it and apply it by name (`upgrade` takes plugin and server names). */
-export const reviewHint = (rows: ReadonlyArray<SkillRow | AddedRow | ManifestRow | ServerRow>, { read = true } = {}) => {
+export const reviewHint = (rows: ReadonlyArray<SkillRow | AddedRow | ManifestRow | ServerRow>, { read = true, listed = false } = {}) => {
   const names = [...new Set(rows.map((r) => (r.kind === "server" ? r.id : r.plugin)))]
   const keys = rows.map(pendingKey)
   const shown = keys.length > 4 ? `${keys.slice(0, 4).join(", ")} and ${keys.length - 4} more` : keys.join(", ")
-  return `Needs review: ${shown}. ${read ? "Read it: `tbx upgrade --preview --diff`; then apply" : "Apply"} what you approve, by plugin or server name: \`tbx upgrade --reviewed ${names.join(" ")}\`.`
+  const lead = listed ? (read ? "Read what needs review (listed above): `tbx upgrade --preview --diff`; then apply" : "Apply") : `Needs review: ${shown}. ${read ? "Read it: `tbx upgrade --preview --diff`; then apply" : "Apply"}`
+  return `${lead} what you approve, by plugin or server name: \`tbx upgrade --reviewed ${names.join(" ")}\`.`
 }
 
 const catalogNote = (r: CatalogRow) => {

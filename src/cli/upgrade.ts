@@ -27,19 +27,27 @@ import { accessOf } from "../store/schema.ts"
 import type { Recipe } from "../store/recipe.ts"
 import { lastSegment } from "../store/recipe.ts"
 import { collectionRoot, Store } from "../store/store.ts"
-import { addedNote, manifestNote, pendingKey, reviewHint, serverNote, skillNotes, summary } from "./outdated.ts"
+import { addedNote, manifestNote, pendingKey, reviewHint, SERVER_WHY, serverNote, skillNotes, summary } from "./outdated.ts"
 import { inCollection, json, store, withCollection } from "./shared.ts"
 
 
 /** Fetches each source; a source that cannot be fetched is reported, the others go on. */
 const fetchSources = Effect.fnUntraced(function*(ids: Iterable<string>, progress = false) {
-  const failures: Array<string> = []
+  const failures: Array<{ id: string; reason: string }> = []
   const sources = [...ids]
   for (const [index, id] of sources.entries()) {
     if (progress) yield* Console.log(`Fetching ${id} (${index + 1} of ${sources.length})`)
-    yield* sourceHead(id, true).pipe(Effect.asVoid, Effect.catch((e) => Effect.sync(() => void failures.push(describe(e)))))
+    const keep = (e: unknown) => Effect.sync(() => void failures.push({ id, reason: describe(e).replace(new RegExp(`^(?:cannot fetch )?${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "") }))
+    yield* sourceHead(id, true).pipe(Effect.asVoid, Effect.catch(keep))
   }
   return failures
+})
+
+/** A source that could not be fetched, by its id, and what depends on it: the plugins compare with the copy fetched earlier. */
+const notFetched = Effect.fnUntraced(function*(f: { id: string; reason: string }) {
+  const users = (yield* (yield* Store).recipes).filter((r) => r.recipe.parts.some((p) => p.source === f.id) || r.recipe.follows?.source === f.id).map((r) => r.plugin)
+  const effect = users.length ? `Used by ${users.join(", ")}: compared with the copy fetched earlier, so newer upstream changes are missing.` : "No plugin uses it."
+  return `not fetched: source \`${f.id}\`: ${f.reason.replace(/\.?\s*$/, ".")} ${effect}`
 })
 
 /** Followed collections `update` could not download before reading (set by its wrapper). */
@@ -72,7 +80,7 @@ export const update = Command.make(
       yield* Console.log(JSON.stringify(followed.length ? { followed, outdated: out } : out, null, 2))
     } else {
       yield* Console.log(`Fetched ${ids.length - failures.length} of ${ids.length} sources and the npm versions of ${pins.length} pinned servers.`)
-      for (const f of failures) yield* Console.log(`  not fetched: ${f}`)
+      for (const f of failures) yield* Console.log(`  ${yield* notFetched(f)}`)
       for (const r of rows) yield* Console.log(`${own.length > 1 ? `${r.collection}: ` : ""}${summary(r.rows)}`)
     }
     const stale = followed.filter((f) => !f.updated)
@@ -148,7 +156,9 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     // Like `brew upgrade`, fetch first.
     const sources = new Set(tPlugins.flatMap((r) => r.recipe.parts.map((p) => p.source)))
     const failures = yield* fetchSources(sources)
-    for (const f of failures) yield* Console.log(`not fetched: ${f}`)
+    for (const f of failures) yield* Console.log(yield* notFetched(f))
+    // Repeated at the end, so that the outcome does not read as complete.
+    const partial = failures.length ? `Not fetched: ${failures.map((f) => `\`${f.id}\``).join(", ")} (see the top): changes upstream since the last fetch are not included.` : undefined
     yield* prefetchFollowed()
     yield* refreshNpm(tPins.map((p) => p.package))
     const rows = yield* outdatedRows()
@@ -162,7 +172,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       }
     }
     if (!items.length) {
-      yield* Console.log(names.length ? `Up to date: ${names.join(", ")}.` : "Up to date.")
+      yield* Console.log(`${names.length ? `Up to date: ${names.join(", ")}.` : "Up to date."}${partial ? `\n${partial}` : ""}`)
       return
     }
 
@@ -326,22 +336,24 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       for (const i of items) {
         if (i.kind === "skill" && i.upstream === "changed" && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* diffOf(i)).trimEnd()}`)
         if ((i.kind === "added" || i.kind === "manifest") && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* itemDiff(i)).trimEnd()}`)
-        if (i.kind === "server") yield* Console.log(`\n== ${title(i)}: ${what(i)}: versions and release notes: https://www.npmjs.com/package/${i.package}?activeTab=versions`)
+        if (i.kind === "server") yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${SERVER_WHY} tbx does not download packages, so there is no diff here: read the release notes (https://www.npmjs.com/package/${i.package}?activeTab=versions, and the package's repository).`)
       }
     }
 
     const apply = items.filter(willApply)
     const stillHeld = items.filter((i) => i.class === "review" && !i.held && !willApply(i))
-    const heldHint = stillHeld.length ? reviewHint(stillHeld, { read: !diff }) : undefined
+    // The listing above names what needs review, so the hint does not repeat the paths.
+    const heldHint = stillHeld.length ? reviewHint(stillHeld, { read: !diff, listed }) : undefined
     if (!apply.length) {
       const hints: Array<string> = []
       if (heldHint) hints.push(heldHint)
       if (stillHeld.some((i) => i.kind !== "server" && !i.underReview)) hints.push("Or let the configured model reviewer read the parts: `tbx upgrade --review`.")
-      yield* Console.log(`\nNothing to apply.${hints.length ? `\n${hints.join("\n")}` : ""}`)
+      if (partial) hints.push(partial)
+      yield* Console.log(`\nNothing to apply${heldHint ? " without review" : ""}.${hints.length ? `\n${hints.join("\n")}` : ""}`)
       return
     }
     if (preview) {
-      yield* Console.log(`\nPreview only: ${apply.length} change(s) marked + would be applied; nothing was changed.\nApply them: \`tbx upgrade${reviewed ? " --reviewed" : ""}${review ? " --review" : ""}${names.length ? ` ${names.join(" ")}` : ""}\` (it asks first; \`--yes\` once the user approved).${heldHint ? `\n${heldHint}` : ""}`)
+      yield* Console.log(`\nPreview only: ${apply.length} change(s) marked + would be applied; nothing was changed.\nApply them: \`tbx upgrade${reviewed ? " --reviewed" : ""}${review ? " --review" : ""}${names.length ? ` ${names.join(" ")}` : ""}\` (it asks first; \`--yes\` once the user approved).${heldHint ? `\n${heldHint}` : ""}${partial ? `\n${partial}` : ""}`)
       return
     }
     if (!yes) {
@@ -443,8 +455,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     writes.push(...[...moved.values()].map(entryWrite))
     yield* applyWrites(s.root, writes)
     yield* Console.log(`\n${report.join("\n")}`)
-    // Not a task: the catalog review pass reads these later (`tbx outdated` lists them until then).
-    if (unread.length) yield* Console.log(`\nThe catalog records these as approved without reading until its review pass (nothing to do now): ${unread.join(", ")}.`)
+    // Not a task, so not printed: the commit records them, and `tbx outdated` lists them for the catalog review pass.
     if (modelRead.length) yield* Console.log(`\nRecommended by the reviewer, not read by you; the catalog records these as approved without reading until its review pass: ${modelRead.join(", ")}.`)
 
     if (commit) {
@@ -452,7 +463,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       if (changed.length) {
         const lines = report.filter((l) => !l.startsWith("  ") && !l.includes(" is now "))
         yield* git.run(s.root, ["add", "-A", "--", ...changed])
-        const r = yield* git.exec(s.root, ["commit", "-q", "-m", `tbx upgrade: ${lines.length} change(s)`, "-m", lines.join("\n"), "--", ...changed])
+        const r = yield* git.exec(s.root, ["commit", "-q", "-m", `tbx upgrade: ${lines.length} change(s)`, "-m", lines.join("\n"), ...(unread.length ? ["-m", `Approved without reading (the catalog review pass reads them): ${unread.join(", ")}`] : []), "--", ...changed])
         if (r.exitCode !== 0) yield* Console.log(`warning: the commit failed (${r.stderr.trim().split("\n").at(-1) ?? `git exited with ${r.exitCode}`}); the changes are in the working tree.`)
         else {
           const sha = (yield* git.run(s.root, ["rev-parse", "--short", "HEAD"])).stdout.trim()
@@ -468,8 +479,10 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     if (users.length || servers.length) {
       yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
     }
-    if (heldHint) yield* Console.log(`\nNot applied. ${heldHint}`)
-    if (!listed) for (const i of items.filter((i) => i.held)) yield* Console.log(`${heldHint ? "" : "\n"}${keyOf(i)} is held by the catalog: ${i.held}`)
+    // The hint was printed by `update`, `outdated` and the preview: here only what is left, and where to read it.
+    if (stillHeld.length) yield* Console.log(`\nNot applied, needs review: ${stillHeld.map(keyOf).join(", ")} (\`tbx upgrade --preview --diff\`).`)
+    if (!listed) for (const i of items.filter((i) => i.held)) yield* Console.log(`${stillHeld.length ? "" : "\n"}${keyOf(i)} is held by the catalog: ${i.held}`)
+    if (partial) yield* Console.log(`\n${partial}`)
 })
 
 export const upgrade = Command.make(

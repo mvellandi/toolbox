@@ -61,17 +61,19 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   const preview = ok(["upgrade", "--preview"])
   assert.match(preview, /Ready:\n {2}\+ p2\/skills\/helper {2}up [0-9a-f]{7}\.\.[0-9a-f]{7} {2}text only/)
   assert.match(preview, /Needs review:\n {2} {2}p1\/skills\/tdd .*files other than Markdown changed: new\.sh\n {2} {2}servers\/tool\.json {2}@example\/tool 1\.0\.0\.\.1\.1\.0/)
-  assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\.\nApply them: `tbx upgrade` \(it asks first; `--yes` once the user approved\)\.\nNeeds review: p1\/skills\/tdd, servers\/tool\.json\. Read it: `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed p1 tool`\.\n/)
+  assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\.\nApply them: `tbx upgrade` \(it asks first; `--yes` once the user approved\)\.\nRead what needs review \(listed above\): `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed p1 tool`\.\n/)
+  assert.match(preview, /servers\/tool\.json .*1\.1\.0, published 11 days ago; new package code, which tbx does not show/)
   assert.match(ok(["upgrade"]), /Not applied: no terminal to confirm\. After the user approves, rerun with --yes\./)
 
   const applied = ok(["upgrade", "--yes"])
   const head = git(up, ["rev-parse", "HEAD"])
   assert.match(applied, /^\np2\/skills\/helper: [0-9a-f]{7}\.\.[0-9a-f]{7}\np2 is now 0\.1\.1\./, "with --yes the outcome comes first, without the lists")
-  assert.match(applied, /\nNot applied\. Needs review: p1\/skills\/tdd, servers\/tool\.json\. Read it: .*`tbx upgrade --reviewed p1 tool`\.\n$/)
+  assert.match(applied, /\nNot applied, needs review: p1\/skills\/tdd, servers\/tool\.json \(`tbx upgrade --preview --diff`\)\.\n$/, "after --yes, only what is left")
   assert.match(applied, /Committed [0-9a-f]+ \(undo: `git -C .* revert HEAD`\)\. Push when you are ready; tbx never pushes\./)
   assert.match(applied, /Projects get this with `tbx sync` in each project that uses toolbox all\./)
-  // The confirmed upgrade moved helper's approval past an input nobody read; outdated keeps saying so.
-  assert.match(applied, /\nThe catalog records these as approved without reading until its review pass \(nothing to do now\): p2\/skills\/helper\.\n/)
+  // The confirmed upgrade moved helper's approval past an input nobody read: the commit records it, outdated lists it.
+  assert.doesNotMatch(applied, /approved without reading/i, "not a task for this upgrade")
+  assert.match(git(coll, ["log", "-1", "--format=%b"]), /Approved without reading \(the catalog review pass reads them\): p2\/skills\/helper/)
   const entry = JSON.parse(fs.readFileSync(path.join(coll, "catalog/up/entry.json"), "utf8"))
   assert.deepEqual([entry.parts["skills/helper"].decision.basis, entry.parts["skills/helper"].decision.commit, entry.parts["skills/helper"].review.commit === head], ["upgrade", head, false])
   assert.match(ok(["outdated"]), /Approved without reading .*\n {2}up:skills\/helper\tapproved \d{4}-\d{2}-\d{2} at [0-9a-f]{7}; last read 2026-11-01 at [0-9a-f]{7}/)
@@ -84,7 +86,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.notEqual(git(remote, ["rev-parse", "main"]), git(coll, ["rev-parse", "HEAD"]), "nothing was pushed")
 
   const serverOnly = ok(["upgrade", "tool"])
-  assert.match(serverOnly, /Nothing to apply\.\nNeeds review: servers\/tool\.json\. Read it: `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed tool`\.\n$/)
+  assert.match(serverOnly, /Nothing to apply without review\.\nRead what needs review \(listed above\): `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed tool`\.\n$/)
   assert.doesNotMatch(serverOnly, /Review eligible parts/)
 
   // What needs review is applied after review, servers too (the file keeps its layout).
@@ -92,7 +94,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(reviewed, /p1\/skills\/tdd: [0-9a-f]{7}\.\.[0-9a-f]{7}/)
   assert.match(reviewed, /servers\/tool\.json: @example\/tool 1\.0\.0\.\.1\.1\.0/)
   assert.match(fs.readFileSync(path.join(coll, "servers/tool.json"), "utf8"), /"-y",\n {6}"@example\/tool@1\.1\.0"/)
-  assert.match(reviewed, /approved without reading until its review pass \(nothing to do now\): p1\/skills\/tdd, servers\/tool\.json\./, "the server's approval moved with its pin")
+  assert.match(git(coll, ["log", "-1", "--format=%b"]), /Approved without reading \(the catalog review pass reads them\): p1\/skills\/tdd, servers\/tool\.json/, "the server's approval moved with its pin")
   const checked = run(["check"])
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
   assert.match(ok(["upgrade"]), /^Up to date\./)
@@ -105,8 +107,18 @@ test("update: a source that cannot be fetched is named with git's reason, not it
   write(coll, { "catalog/missing/entry.json": sourceEntry("missing", { git: "file:///nonexistent-tbx-test.git" }) })
   const updated = ok(["update"])
   assert.match(updated, /^Fetched 1 of 2 sources/m)
-  assert.match(updated, /not fetched: cannot fetch missing: '\/nonexistent-tbx-test\.git' does not appear to be a git repository/)
+  assert.match(updated, /\n {2}not fetched: source `missing`: '\/nonexistent-tbx-test\.git' does not appear to be a git repository\. No plugin uses it\.\n/)
   assert.doesNotMatch(updated, /repository exists|correct access rights/)
+})
+
+test("a source the recipes use that cannot be fetched: named with its plugins, at the top and again under the outcome", () => {
+  const { up, ok } = setup()
+  fs.renameSync(up, `${up}-gone`)
+  const updated = ok(["update"])
+  assert.match(updated, /\n {2}not fetched: source `up`: .*\. Used by p1, p2: compared with the copy fetched earlier, so newer upstream changes are missing\.\n/)
+  const preview = ok(["upgrade", "--preview"])
+  assert.match(preview, /^not fetched: source `up`: .*Used by p1, p2/)
+  assert.match(preview, /\nNot fetched: `up` \(see the top\): changes upstream since the last fetch are not included\.\n$/)
 })
 
 test("upgrade --review: the reviewer reads untrusted text in an empty folder; its verdicts decide", () => {
