@@ -177,7 +177,7 @@ export const cloneWorking = (url: string, dir: string) =>
  * repository, or one that does not exist, looks the same to git.
  */
 export const unreadable = (url: string, reason: string) =>
-  /not found|could not read|authentication|permission denied|access|repository exists|does not exist|403|401|terminal prompts disabled/i.test(reason)
+  /not found|could not read|authentication|permission denied|access|does not appear to be a git repository|repository exists|does not exist|403|401|terminal prompts disabled/i.test(reason)
     ? `cannot read ${url}: it is private, or you have no access, or it does not exist. Ask its owner for access, or use a local folder. (git: ${reason})`
     : `cannot fetch ${url}: ${reason}`
 
