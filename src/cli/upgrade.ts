@@ -9,7 +9,7 @@ import { cachedSource } from "../acquisition/cache.ts"
 import { readFolder } from "../acquisition/folder.ts"
 import { Git, objectId, pullFastForward, unreadable } from "../acquisition/git.ts"
 import { fetchMissingFollowed } from "./collection.ts"
-import { refreshNpm } from "../acquisition/npm.ts"
+import { compareNpm, refreshNpm } from "../acquisition/npm.ts"
 import { describe } from "../curation/build.ts"
 import { EditRefused, sourceHead } from "../curation/edit.ts"
 import type { AddedRow, ManifestRow, ServerRow, SkillRow } from "../curation/outdated.ts"
@@ -336,7 +336,23 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
       for (const i of items) {
         if (i.kind === "skill" && i.upstream === "changed" && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* diffOf(i)).trimEnd()}`)
         if ((i.kind === "added" || i.kind === "manifest") && heads.has(i.source)) yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${(yield* itemDiff(i)).trimEnd()}`)
-        if (i.kind === "server") yield* Console.log(`\n== ${title(i)}: ${what(i)}\n${SERVER_WHY} tbx does not download packages, so there is no diff here: read the release notes (https://www.npmjs.com/package/${i.package}?activeTab=versions, and the package's repository).`)
+        if (i.kind === "server") {
+          const comparison = yield* compareNpm(i.package, i.pinned, i.latest)
+          const lines = [`\n== ${title(i)}: ${what(i)}`, SERVER_WHY]
+          if (comparison) {
+            const { files, manifest, flags, command } = comparison
+            if (flags === undefined) lines.push("Install script, dependency and bin changes could not be checked against npm metadata.")
+            else lines.push(...flags)
+            lines.push(
+              files === undefined ? "Changed files could not be listed by npm."
+                : files ? `Changed files:\n  ${files.replaceAll("\n", "\n  ")}` : "No files changed.",
+              manifest === undefined ? "npm could not compare package.json."
+                : manifest || "No changes to package.json.",
+              `Read the full package diff: \`${command}\`.`
+            )
+          } else lines.push("A diff needs two exact npm package versions.")
+          yield* Console.log(lines.join("\n"))
+        }
       }
     }
 

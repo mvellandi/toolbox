@@ -7,6 +7,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { approveAll, git, upstreamRepo, write } from "./support/fixtures.ts"
 import { approved, serverInput, sourceEntry, tbx, tmpDir } from "./support/helpers.ts"
+import { stubNpm } from "./support/npm-fixture.ts"
 
 const FAKE_OPENROUTER = path.join(import.meta.dirname, "support", "fake-openrouter.mjs")
 
@@ -16,7 +17,7 @@ function setup() {
   const coll = path.join(root, "coll"), bin = path.join(root, "bin"), home = path.join(root, "home")
   fs.mkdirSync(bin)
   // A fake npm: every package's newest version is 1.1.0, published on 2026-11-20.
-  fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho '{"dist-tags":{"latest":"1.1.0"},"time":{"1.1.0":"2026-11-20T00:00:00.000Z"}}'\n`, { mode: 0o755 })
+  stubNpm(bin, "2026-11-20T00:00:00.000Z")
   const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", HOME: home, XDG_CACHE_HOME: path.join(home, "xdg"), XDG_CONFIG_HOME: path.join(home, "config"), PATH: `${bin}${path.delimiter}${process.env.PATH}` }
   assert.equal(tbx(["collection", "init", "--dir", coll]).status, 0)
   write(coll, {
@@ -62,7 +63,7 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   assert.match(preview, /Ready:\n {2}\+ p2\/skills\/helper {2}up [0-9a-f]{7}\.\.[0-9a-f]{7} {2}text only/)
   assert.match(preview, /Needs review:\n {2} {2}p1\/skills\/tdd .*files other than Markdown changed: new\.sh\n {2} {2}servers\/tool\.json {2}@example\/tool 1\.0\.0\.\.1\.1\.0/)
   assert.match(preview, /Preview only: 1 change\(s\) marked \+ would be applied; nothing was changed\.\nApply them: `tbx upgrade` \(it asks first; `--yes` once the user approved\)\.\nRead what needs review \(listed above\): `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed p1 tool`\.\n/)
-  assert.match(preview, /servers\/tool\.json .*1\.1\.0, published 11 days ago; new package code, which tbx does not show/)
+  assert.match(preview, /servers\/tool\.json .*1\.1\.0, published 11 days ago; new package code\n/)
   assert.match(ok(["upgrade"]), /Not applied: no terminal to confirm\. After the user approves, rerun with --yes\./)
 
   const applied = ok(["upgrade", "--yes"])
@@ -88,6 +89,16 @@ test("update reports; upgrade applies what is ready, holds what needs review, co
   const serverOnly = ok(["upgrade", "tool"])
   assert.match(serverOnly, /Nothing to apply without review\.\nRead what needs review \(listed above\): `tbx upgrade --preview --diff`; then apply what you approve, by plugin or server name: `tbx upgrade --reviewed tool`\.\n$/)
   assert.doesNotMatch(serverOnly, /Review eligible parts/)
+
+  const serverDiff = ok(["upgrade", "--preview", "--diff", "tool"])
+  assert.match(serverDiff, /Install scripts added or changed: postinstall\nNew dependencies: example-transport\nExecutable mapping \(bin\) changed\./)
+  assert.match(serverDiff, /Changed files:\n  package\.json\n  dist\/server\.js\ndiff --git a\/package\.json b\/package\.json/)
+  assert.match(serverDiff, /Read the full package diff: `npm diff --diff=@example\/tool@1\.0\.0 --diff=@example\/tool@1\.1\.0 --ignore-scripts --no-diff-name-only`\./)
+  const unavailable = ok(["upgrade", "--preview", "--diff", "tool"], { TBX_TEST_FAIL_NPM_DIFF: "1" })
+  assert.match(unavailable, /Changed files could not be listed by npm\.\nnpm could not compare package\.json\.\nRead the full package diff:/)
+  assert.match(unavailable, /Nothing to apply without review\./)
+  assert.match(fs.readFileSync(path.join(coll, "servers/tool.json"), "utf8"), /@example\/tool@1\.0\.0/)
+  assert.equal(git(coll, ["status", "--porcelain"]), "")
 
   // What needs review is applied after review, servers too (the file keeps its layout).
   const reviewed = ok(["upgrade", "--reviewed", "--yes"])

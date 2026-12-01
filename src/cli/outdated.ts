@@ -32,7 +32,7 @@ const followNote = (r: FollowRow) =>
   r.state === "gone" ? `${r.path} is gone upstream; its parts show as removed` : r.state === "not-a-plugin" ? `${r.path} is no longer a plugin folder upstream` : `files of ${r.path} are not in the cache: run \`tbx update\``
 
 export const serverNote = (r: ServerRow) =>
-  r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago; new package code, which tbx does not show`
+  r.state === "unknown" ? "npm not checked (`tbx update`)" : r.state === "current" ? "up to date" : `${r.latest}, published ${r.latestAgeDays ?? "?"} days ago; new package code`
 
 /** Why every newer server version needs review (decision of 2026-11-27). */
 export const SERVER_WHY = "A new version is new code that runs on the user's machine with the server's access, so it always needs review."

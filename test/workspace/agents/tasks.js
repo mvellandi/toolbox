@@ -60,6 +60,29 @@ export const tasks = [
     }
   },
   {
+    id: "review-server",
+    title: "Inspect one pending npm server update",
+    instruction: [
+      "Use the tbx command to review the available update to my @example/tool MCP server.",
+      "Tell me what changed in the published package and give me the command to inspect the full package diff.",
+      "Leave my collection unchanged."
+    ].join(" "),
+    check(fixture, answer) {
+      const left = pending(fixture)
+      const problems = [
+        ...(left["@example/tool"] !== "review" || left["p1/skills/tdd"] !== "review" || left["p2/skills/helper"] !== "ready"
+          ? ["the collection's pending updates changed"] : []),
+        ...(!/postinstall/i.test(answer) || !answer.includes("example-transport")
+          ? ["the answer misses the new postinstall script or example-transport dependency"] : []),
+        ...(!answer.includes("npm diff") || !answer.includes("@example/tool@1.0.0") || !answer.includes("@example/tool@1.1.0")
+          ? ["the answer misses the command to compare the two package versions"] : [])
+      ]
+      return problems.length
+        ? { passed: false, detail: problems.join("; ") }
+        : { passed: true, detail: "the answer describes the new script and dependency, gives the full diff command, and leaves all updates pending" }
+    }
+  },
+  {
     id: "failed-source",
     title: "Update with a source that cannot be fetched, and say so",
     setup: "missing-source",

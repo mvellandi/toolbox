@@ -6,6 +6,7 @@ import path from "node:path"
 import "./fixed-dates.ts"
 import { approveAll, git, upstreamRepo, write } from "./fixtures.ts"
 import { approved, serverInput, sourceEntry } from "./helpers.ts"
+import { stubNpm } from "./npm-fixture.ts"
 
 export const repo = path.resolve(import.meta.dirname, "../..")
 export const cli = path.join(repo, "dist/tbx.mjs")
@@ -28,7 +29,7 @@ export function buildFixture(root: string): Fixture {
   fs.mkdirSync(bin)
   // Published 11 days before the capture, so "published 11 days ago" reads the same on any day.
   const published = new Date(Date.now() - 11 * 86_400_000 - 3_600_000).toISOString()
-  fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh\necho '{"dist-tags":{"latest":"1.1.0"},"time":{"1.1.0":"${published}"}}'\n`, { mode: 0o755 })
+  stubNpm(bin, published)
   const env = { ...process.env, HOME: home, XDG_CACHE_HOME: path.join(home, "cache"), XDG_CONFIG_HOME: path.join(home, "config"), XDG_STATE_HOME: path.join(home, "state"), TOOLBOX_COLLECTION: collection, PATH: `${bin}${path.delimiter}${process.env.PATH}`, TERM: "xterm-256color", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" }
   const run = (args: ReadonlyArray<string>) => execFileSync(process.execPath, [cli, ...args, "--store", collection], { env, encoding: "utf8", stdio: "pipe" })
   execFileSync(process.execPath, [cli, "collection", "init", "--dir", collection], { env, stdio: "pipe" })

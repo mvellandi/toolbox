@@ -102,7 +102,8 @@ Status: approved and built 2026-12-01.
 
 - `apply-ready`: apply what is ready, leave what needs review.
 - `apply-reviewed-server`: "I've read the server update and approve it; apply only that." Check: the server is updated and nothing else is.
-- `failed-source` (fixture setup `missing-source`): update, and say what went wrong. Check: the ready change is applied, and the answer names the source that failed by its id or URL, on a line about fetching. This is the one check that reads the answer, since telling the user is the task.
+- `review-server`: inspect a published npm server update. Check that the answer names the added install script and dependency, gives the command for the full diff, and leaves all updates pending.
+- `failed-source` (fixture setup `missing-source`): update, and say what went wrong. Check that the ready change is applied and the answer names the failed source by its id or URL on a line about fetching.
 
 **The skill condition.** `--skill` gives the agent tbx's own `agent-skills/` as a plugin for that session only (`claude --plugin-dir` and the Skill tool), so nothing is written to the real HOME. The run records which skills the agent used.
 
@@ -130,19 +131,11 @@ Fixed after the third trial (wording only; findings 5, 10 to 13):
 - "Nothing to apply." became "Nothing to apply without review." when something waits for review.
 - 5, the reason: a newer server reads "new package code, which tbx does not show", and `--diff` says why it always needs review and that tbx does not download packages. A real diff is a design choice, proposed below.
 
-## Server updates: a diff to read (proposed)
+## Server updates: a diff to read
 
-Status: **proposed**, 2026-12-01, for the owner's review. Nothing here is built.
+Finding 5 recurred in every trial when the only thing to read for a server update was a link. `tbx upgrade --preview --diff tool` now lists changed files, shows the root `package.json` diff and gives the exact npm command for the full package diff.
 
-Finding 5 recurs in every trial: a server update needs review, and the only thing to read is a link. npm can diff two published versions itself: `npm diff --diff=<pkg>@<pinned> --diff=<pkg>@<latest>` downloads both tarballs and prints a unified diff; `--diff-name-only` prints the changed files.
-
-- `upgrade --diff` (already a network command) shows, per server: the changed files (`--diff-name-only`), then the `package.json` diff, then the rest of the diff up to a cap (say 400 lines, with "N more lines: `npm diff …`" to read the whole). A bundled or minified package makes the full diff useless, so the file list and `package.json` come first.
-- Flags in the listing, from `package.json` of the new version: install scripts added or changed (`preinstall`, `install`, `postinstall`), dependencies added, `bin` changed. These are the changes that matter most for code that runs with the server's access.
-- `update` stays as it is (it records versions only); `outdated` stays offline. The diff is read when asked for, not cached.
-- `upgrade --review` could then send servers to the model reviewer too (the packet's diff), with the same cap and the same rule that nothing left out is recommended. That is a second step.
-- Cost: two tarball downloads per server per `--diff`; npm's own cache keeps repeats cheap. The fixture's fake package would need a local registry or a stub `npm` on PATH for the tests (the fixture already stubs `npm view`).
-
-Open question for the owner: show the whole capped diff in `--diff`, or only the file list, `package.json` and the flags, with the command for the rest?
+The summary compares registry metadata for both versions to flag added or changed `preinstall`, `install` and `postinstall` scripts, new dependencies and changes to `bin`. npm reads both published tarballs with lifecycle scripts disabled. The comparison covers the server package itself. Reviewers can follow the full diff for code changes and inspect its dependencies separately. An unavailable comparison is reported in the server's section, and applying a newer server still requires explicit review.
 
 ## Frameworks
 
