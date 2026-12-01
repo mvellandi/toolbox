@@ -10,7 +10,8 @@ export const RUBRIC = [
   ["identifiers and errors", "It keeps the identifiers, errors and commands the reader needs, exact and actionable."]
 ]
 
-const clip = (text, max = 4000) => text.length > max ? `${text.slice(0, max)}\n[… ${text.length - max} more characters]` : text
+// tbx's longest output in the trials is about 4,300 characters; the judge sees each one whole up to 12,000.
+const clip = (text, max = 12_000) => text.length > max ? `${text.slice(0, max)}\n[… ${text.length - max} more characters]` : text
 
 export function judgePrompt({ task, calls, denied, answer, outcome }) {
   return `You review the responses of tbx, a command-line tool, as an AI agent experienced them while doing a task.

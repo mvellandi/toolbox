@@ -1,4 +1,4 @@
-// The Agent journeys view: one run of ux/agent/run.ts as the agent lived it. Its text, each shell
+// The Agent journeys view: one run of agents/run.ts as the agent lived it. Its text, each shell
 // command with the output it saw, the tbx calls behind the command, and the judge's findings on them.
 
 function el(tag, props, ...children) {

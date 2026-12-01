@@ -35,12 +35,12 @@
     "schemas": "node scripts/schemas.ts",
     "schemas:check": "node scripts/schemas.ts --check",
     "eval": "TBX_EVAL=1 node --test test/eval/review.eval.ts",
-    "ux:capture": "npm run build && node ux/capture.ts",
-    "ux:baseline": "node ux/baseline.mjs",
-    "ux:serve": "node ux/serve.mjs",
-    "ux:compare": "node ux/compare.mjs",
-    "ux:agent": "npm run build && node ux/agent/run.ts",
-    "ux": "npm run ux:capture && node ux/serve.mjs"
+    "ux:capture": "npm run build && node test/workspace/journeys/capture.ts",
+    "ux:baseline": "node test/workspace/journeys/baseline.mjs",
+    "ux:serve": "node test/workspace/workstation/serve.mjs",
+    "ux:compare": "node test/workspace/journeys/compare.mjs",
+    "ux:agent": "npm run build && node test/workspace/agents/run.ts",
+    "ux": "npm run ux:capture && npm run ux:serve"
   },
   "dependencies": {
     "@effect/ai-openrouter": "4.1.7",

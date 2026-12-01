@@ -5,10 +5,10 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { approveAll, git, upstreamRepo, write } from "./fixtures.ts"
-import { approved, serverInput, sourceEntry, tbx, tmpDir } from "./helpers.ts"
+import { approveAll, git, upstreamRepo, write } from "./support/fixtures.ts"
+import { approved, serverInput, sourceEntry, tbx, tmpDir } from "./support/helpers.ts"
 
-const FAKE_OPENROUTER = path.join(import.meta.dirname, "fake-openrouter.mjs")
+const FAKE_OPENROUTER = path.join(import.meta.dirname, "support", "fake-openrouter.mjs")
 
 function setup() {
   const root = tmpDir("tbx-upgrade-")

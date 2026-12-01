@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { storeFixture, tbx, tree } from "./helpers.ts"
+import { storeFixture, tbx, tree } from "./support/helpers.ts"
 
 test("list: toolboxes with description sizes; plugins in no toolbox", () => {
   const { store } = storeFixture()

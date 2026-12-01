@@ -1,16 +1,16 @@
-// Keeps the current capture as the baseline. Capturing again writes only to .generated/, so the baseline stays.
+// Keeps the current capture as the baseline. Capturing again writes only to the candidate folder, so the baseline stays.
 import fs from "node:fs"
 import path from "node:path"
+import { journeys } from "../paths.ts"
 
-const dir = import.meta.dirname
-const from = path.join(dir, ".generated"), to = path.join(dir, ".baseline")
+const from = journeys.candidate, to = journeys.baseline
 const index = path.join(from, "recordings.json")
 if (!fs.existsSync(index)) {
   console.error("Nothing to keep: run npm run ux:capture first.")
   process.exit(1)
 }
 if (fs.existsSync(to) && !process.argv.includes("--replace")) {
-  console.error("A baseline is already kept in ux/.baseline/. Run npm run ux:baseline -- --replace to replace it with the current capture.")
+  console.error("A baseline is already kept in test/.results/journeys/baseline/. Run npm run ux:baseline -- --replace to replace it with the current capture.")
   process.exit(1)
 }
 const parsed = JSON.parse(fs.readFileSync(index, "utf8"))

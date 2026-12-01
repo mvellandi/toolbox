@@ -5,12 +5,14 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 ## Commands
 
 - `npm run check`: typecheck (TypeScript 7, unused code is an error), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
+- When a change alters what tbx prints (messages, summaries, hints, interactive screens), also run `npm run ux:capture && npm run ux:compare` and report what changed at each checkpoint. It is free and offline. It needs the workspace dependencies once: `npm ci --prefix test/workspace`. A difference you intended is accepted by the owner (`npm run ux:baseline -- --replace`); don't replace the baseline yourself unless asked.
+- `npm run eval` and `npm run ux:agent` call models. Run them only when the owner asks. The testing workspace and its layers: `docs/design/testing-workspace.md`.
 
 ## Rules
 
-- **Public repository.** No skill content from the owner's collection, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/helpers.ts`). Scan with `grep -rn -i "/Users/\|btc\|bigtech" src test agent-skills` before pushing.
+- **Public repository.** No skill content from the owner's collection, no paid or third-party skill text, no personal paths or private project names, in code, tests, fixtures or commits. Test fixtures are synthetic (`test/support/helpers.ts`). Scan with `grep -rn -i --exclude-dir=node_modules --exclude-dir=.results "/Users/\|btc\|bigtech" src test agent-skills docs` before pushing.
 - Commits use the GitHub noreply address (repository-local `user.email`), never a personal email.
-- Black-box tests: run the bundle as a subprocess against throwaway projects and collections (`test/helpers.ts`; `storeFixture` builds the shared one, every run gets a throwaway HOME). Pure modules (such as `src/packages/`) are also tested in-process, importing the TypeScript directly (`test/packages.test.ts`).
+- Black-box tests: run the bundle as a subprocess against throwaway projects and collections (`test/support/helpers.ts`; `storeFixture` builds the shared one, every run gets a throwaway HOME). Pure modules (such as `src/packages/`) are also tested in-process, importing the TypeScript directly (`test/packages.test.ts`).
 - Messages name the command `tbx`.
 - Pin dependencies exactly. Import `@effect/platform-node` by subpath (`/NodeRuntime`, `/NodeServices`): the barrel pulls Redis, `ws` and `undici` into the bundle.
 - Offline commands never touch the network: git runs with `GIT_NO_LAZY_FETCH=1` (the source caches are blobless clones).
@@ -39,3 +41,4 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 - `src/harness/`: MCP translation per harness, the Codex TOML blocks, harness detection and the verified versions (`harnesses.json`, facts in `docs/harnesses.md`).
 - `agent-skills/`: the user-level skills `tbx agent-skill install` writes (`toolbox`, `toolbox-curate`), embedded in the bundle as text; tested with the package check.
 - `demo/`: the demo collection `tbx verify` installs, also a test fixture.
+- `test/`: everything that checks tbx. `*.test.ts` is `npm test`; `support/` holds the shared fixtures, helpers, fake services and the fixture world (`world.ts`); `eval/` holds the model reviewer's eval; `workspace/` holds the terminal workstation, journeys as code and agent journeys (own `package.json`); results go to `test/.results/` (not committed).

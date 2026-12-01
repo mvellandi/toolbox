@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { write } from "./fixtures.ts"
-import { approved, serverInput, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { write } from "./support/fixtures.ts"
+import { approved, serverInput, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", GIT_CONFIG_NOSYSTEM: "1" }
 
@@ -169,7 +169,7 @@ test("a new git worktree gets the pinned toolbox from the hook, offline", () => 
 })
 
 test("from a collection: use builds what the cache lacks; the receipt names the collection and each build", async () => {
-  const { collectionBase, upstreamRepo } = await import("./fixtures.ts")
+  const { collectionBase, upstreamRepo } = await import("./support/fixtures.ts")
   const m = machine("tbx-install-collection-")
   const { up } = upstreamRepo(m.root)
   const coll = path.join(m.root, "coll")

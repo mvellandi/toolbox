@@ -1,21 +1,22 @@
-// Records every scenario of ux/scenarios.js at each width into ux/.generated/ (the candidate).
+// Records every scenario of scenarios.js at each width into test/.results/journeys/candidate/.
 //   UX_STARTUP_DELAY  seconds each command starts late, as a slow start would
 //   UX_KEYS           key names that replace the scripted operator's keys, such as "q" (cancel at once)
 import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { buildFixture, cli, repo, setups } from "./fixture.ts"
+import { buildFixture, cli, setups } from "../../support/world.ts"
+import { journeys, repo } from "../paths.ts"
 import { keyBytes } from "./replay.js"
 import { scenarios, widths } from "./scenarios.js"
 
-interface Step { readonly waitFor?: string; readonly delay?: number; readonly key?: string; readonly text?: string }
+interface Step { readonly waitFor?: string | undefined; readonly delay?: number | undefined; readonly key?: string; readonly text?: string }
 
 /** The scripted operator, as capture.py takes it: what to wait for, how long, which bytes to send. */
 function operator(steps: ReadonlyArray<Step>) {
   const override = process.env.UX_KEYS?.split(/\s+/).filter(Boolean)
   const chosen = override && steps.length
-    ? override.map((key, i) => ({ waitFor: i === 0 ? steps[0]!.waitFor : undefined, delay: i === 0 ? steps[0]!.delay : 1.4, key }))
+    ? override.map((key, i): Step => ({ waitFor: i === 0 ? steps[0]!.waitFor : undefined, delay: i === 0 ? steps[0]!.delay : 1.4, key }))
     : steps
   return chosen.map((step) => {
     const data = step.text ?? (step.key === undefined ? undefined : keyBytes(step.key))
@@ -27,7 +28,7 @@ function operator(steps: ReadonlyArray<Step>) {
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "tbx-ux-"))
 try {
   const fixture = buildFixture(root)
-  const out = path.join(repo, "ux/.generated")
+  const out = journeys.candidate
   fs.mkdirSync(out, { recursive: true })
   const recordings = []
   for (const scenario of scenarios) {
@@ -38,7 +39,7 @@ try {
     const steps = JSON.stringify(operator(scenario.steps ?? []))
     for (const cols of widths) {
       const file = `${scenario.id}-${cols}.cast`
-      const result = spawnSync("python3", [path.join(repo, "ux/capture.py"), String(cols), steps, process.execPath, ...args], { cwd: root, env: fixture.env, encoding: "utf8", timeout: 25000 })
+      const result = spawnSync("python3", [path.join(import.meta.dirname, "capture.py"), String(cols), steps, process.execPath, ...args], { cwd: root, env: fixture.env, encoding: "utf8", timeout: 25000 })
       if (result.error || result.status !== 0) throw new Error(`capture failed: ${result.error ?? result.stderr}\n${result.stdout?.slice(-1500)}`)
       fs.writeFileSync(path.join(out, file), result.stdout)
       recordings.push({ file, scenario: scenario.id, cols, command: scenario.label, title: `${scenario.title} · ${cols} columns` })

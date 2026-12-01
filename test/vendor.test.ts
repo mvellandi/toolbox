@@ -6,8 +6,8 @@ import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { after, test } from "node:test"
-import { git, write } from "./fixtures.ts"
-import { tbx, tmpDir } from "./helpers.ts"
+import { git, write } from "./support/fixtures.ts"
+import { tbx, tmpDir } from "./support/helpers.ts"
 
 // The mock vendor answers each request with the next reply in replies.json (the last one repeats)
 // and logs each request's path and headers to requests.jsonl.

@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { GIT_ENV, git, write } from "./fixtures.ts"
-import { approved, inputOf, sourceEntry, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { GIT_ENV, git, write } from "./support/fixtures.ts"
+import { approved, inputOf, sourceEntry, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 

@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { GIT_ENV, write } from "./fixtures.ts"
-import { sourceEntry, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { GIT_ENV, write } from "./support/fixtures.ts"
+import { sourceEntry, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const FROM = { url: "https://git.example/someone/collection.git", commit: "1".repeat(40) }
 

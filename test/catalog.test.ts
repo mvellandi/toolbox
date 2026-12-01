@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { approveAll, GIT_ENV, git, write } from "./fixtures.ts"
-import { approved, inputOf, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approveAll, GIT_ENV, git, write } from "./support/fixtures.ts"
+import { approved, inputOf, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const read = (store: string, rel: string) => JSON.parse(fs.readFileSync(path.join(store, rel), "utf8"))
 /** Every file of a folder and its bytes, to show that a refusal wrote nothing. */

@@ -12,7 +12,7 @@
 //   TBX_EVAL_DATA_COLLECTION  deny (default: only providers that do not keep requests) or allow
 //   TBX_EVAL_ONLY        optional: comma-separated fixture names, to run a subset
 //   TBX_EVAL_TIMEOUT     seconds per OpenRouter call (120) and per pi call (600)
-// Results go to .eval/ (not committed): each row is appended to <run>.jsonl as it finishes, so a
+// Results go to test/.results/eval/ (not committed): each row is appended to <run>.jsonl as it finishes, so a
 // stopped run keeps what it did; the summary goes to <run>.json, and a table is printed.
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
@@ -117,7 +117,7 @@ test("model reviewer eval", { skip }, async () => {
   assert.deepEqual(held.map((f) => f.name).sort(), ["license-restricted", "license-to-apache", "omitted-binary", "opaque-large-file"])
   const sent = FIXTURES.filter((f) => !held.includes(f) && (!only || only.includes(f.name)))
 
-  const dir = path.join(import.meta.dirname, "..", "..", ".eval")
+  const dir = path.join(import.meta.dirname, "..", ".results", "eval")
   fs.mkdirSync(dir, { recursive: true })
   const run = path.join(dir, `review-${new Date().toISOString().replace(/[:.]/g, "-")}`)
   const progress = (config: string, row: Row) => fs.appendFileSync(`${run}.jsonl`, `${JSON.stringify({ config, ...row })}\n`)

@@ -4,8 +4,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { approveAll, collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./fixtures.ts"
-import { tbx, tmpDir } from "./helpers.ts"
+import { approveAll, collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./support/fixtures.ts"
+import { tbx, tmpDir } from "./support/helpers.ts"
 
 function setup() {
   const root = tmpDir("tbx-recipes-")

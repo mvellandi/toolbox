@@ -7,8 +7,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { builtLinks } from "../src/curation/adjust.ts"
-import { approveAll, GIT_ENV, write } from "./fixtures.ts"
-import { approved, inputOf, sourceEntry, storeFixture, tbx, tmpDir } from "./helpers.ts"
+import { approveAll, GIT_ENV, write } from "./support/fixtures.ts"
+import { approved, inputOf, sourceEntry, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 const NEVER = "0".repeat(40)

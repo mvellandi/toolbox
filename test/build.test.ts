@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./fixtures.ts"
-import { tbx, tmpDir } from "./helpers.ts"
+import { collectionBase, files, git, PLUGIN_SCHEMA, upstreamRepo, write } from "./support/fixtures.ts"
+import { tbx, tmpDir } from "./support/helpers.ts"
 
 test("build applies the recipe: rename, links, names, description, modes", () => {
   const root = tmpDir("tbx-build-")

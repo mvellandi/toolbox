@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { GIT_ENV, git, write } from "./fixtures.ts"
 
-export const TBX = path.resolve(import.meta.dirname, "..", "dist", "tbx.mjs")
+export const TBX = path.resolve(import.meta.dirname, "..", "..", "dist", "tbx.mjs")
 
 export interface Result { readonly status: number | null; readonly stdout: string; readonly stderr: string }
 

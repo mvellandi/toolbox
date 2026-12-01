@@ -1,7 +1,4 @@
 node_modules/
 dist/
-.eval/
 
-ux/.generated/
-ux/.baseline/
-ux/.agent/
+test/.results/

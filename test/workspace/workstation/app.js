@@ -2,8 +2,8 @@ import { GhosttyCore } from "@wterm/ghostty"
 import { WTerm } from "@wterm/dom"
 import "@wterm/dom/css"
 import "./style.css"
-import { findCheckpoint, keyLabel, parseCast } from "./replay.js"
-import { scenario } from "./scenarios.js"
+import { findCheckpoint, keyLabel, parseCast } from "../journeys/replay.js"
+import { scenario } from "../journeys/scenarios.js"
 import { agentRuns, renderRun } from "./agent-view.js"
 
 const $ = id => document.getElementById(id)

@@ -4,9 +4,10 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
-const dir = path.dirname(fileURLToPath(import.meta.url))
-const out = path.join(dir, ".generated")
-const sets = { candidate: out, baseline: path.join(dir, ".baseline") }
+import { agents, journeys, workstationBuild as out } from "../paths.ts"
+
+const dir = import.meta.dirname
+const sets = journeys
 await build({ entryPoints: [path.join(dir, "app.js")], bundle: true, format: "esm", outfile: path.join(out, "app.js"), loader: { ".wasm": "binary" } })
 const files = {
   "/ghostty-vt.wasm": [fileURLToPath(import.meta.resolve("@wterm/ghostty/ghostty-vt.wasm")), "application/wasm"],
@@ -16,9 +17,9 @@ const files = {
 }
 function route(url) {
   if (Object.hasOwn(files, url)) return files[url]
-  if (url === "/agent/index.json") return [path.join(dir, ".agent/index.json"), "application/json"]
+  if (url === "/agent/index.json") return [path.join(agents, "index.json"), "application/json"]
   const run = /^\/agent\/([a-z0-9-]+)\/(summary\.json|calls\.jsonl|transcript\.jsonl)$/.exec(url)
-  if (run) return [path.join(dir, ".agent", run[1], run[2]), run[2].endsWith(".json") ? "application/json" : "application/jsonl"]
+  if (run) return [path.join(agents, run[1], run[2]), run[2].endsWith(".json") ? "application/json" : "application/jsonl"]
   const match = /^\/(candidate|baseline)\/([a-z0-9-]+\.cast|recordings\.json)$/.exec(url)
   if (!match) return undefined
   return [path.join(sets[match[1]], match[2]), match[2].endsWith(".cast") ? "application/x-asciicast" : "application/json"]

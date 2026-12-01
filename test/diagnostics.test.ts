@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { write } from "./fixtures.ts"
-import { TBX, tbx, tmpDir } from "./helpers.ts"
+import { write } from "./support/fixtures.ts"
+import { TBX, tbx, tmpDir } from "./support/helpers.ts"
 
 const DEMO = path.resolve(import.meta.dirname, "..", "demo")
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost" }

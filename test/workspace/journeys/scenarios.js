@@ -22,7 +22,7 @@ export const scenarios = [
     id: "review",
     title: "OpenTUI review prototype",
     label: "Inspect updates · OpenTUI prototype",
-    run: { node: ["ux/review.mjs", "{pending}"], ffi: true },
+    run: { node: ["test/workspace/prototypes/review.mjs", "{pending}"], ffi: true },
     steps: [
       { waitFor: "Cancel", delay: 0.8, key: "down" },
       { delay: 1.4, key: "q" }

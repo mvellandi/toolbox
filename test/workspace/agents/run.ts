@@ -2,14 +2,15 @@
 // every tbx call is logged, a check decides the outcome, and a judge writes findings about tbx's responses.
 // It calls models (subscription usage through Claude Code): run it deliberately, never from `npm run check`.
 //   npm run ux:agent -- [--task apply-ready] [--runs 3] [--model sonnet] [--judge-model sonnet] [--no-judge]
-// Results: ux/.agent/<run>/ (task, calls.jsonl, transcript.jsonl, summary.json), listed in ux/.agent/index.json.
+// Results: test/.results/agents/<run>/ (task, calls.jsonl, transcript.jsonl, summary.json), listed in index.json there.
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import readline from "node:readline"
 import { parseArgs } from "node:util"
-import { buildFixture, cli, repo } from "../fixture.ts"
+import { buildFixture, cli } from "../../support/world.ts"
+import { agents } from "../paths.ts"
 import { judge } from "./judge.mjs"
 import { tasks } from "./tasks.js"
 
@@ -21,12 +22,13 @@ const { values } = parseArgs({ options: {
   "no-judge": { type: "boolean", default: false },
   budget: { type: "string", default: "1" }
 } })
-const task = tasks.find((t: { id: string }) => t.id === values.task)
-if (!task) throw new Error(`unknown task ${values.task}; tasks: ${tasks.map((t: { id: string }) => t.id).join(", ")}`)
+const found = tasks.find((t) => t.id === values.task)
+if (!found) throw new Error(`unknown task ${values.task}; tasks: ${tasks.map((t) => t.id).join(", ")}`)
+const task = found
 
-const out = path.join(repo, "ux/.agent")
+const out = agents
 fs.mkdirSync(out, { recursive: true })
-const wrapper = path.join(repo, "ux/agent/tbx-wrapper.mjs")
+const wrapper = path.join(import.meta.dirname, "tbx-wrapper.mjs")
 const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")
 
 /** One run: the agent in a fresh fixture, then the check, then the judge. */

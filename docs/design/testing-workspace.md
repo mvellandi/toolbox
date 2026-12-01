@@ -2,34 +2,45 @@
 
 Status: proposed 2026-12-01; layers 2 to 4 are built as described here, as a first version to review.
 
-tbx is used by people at a terminal and by agents through a shell. Manually reviewing every path through the CLI, for both kinds of user, does not scale. The testing workspace lets an agent do most of the reviewing, and lets the owner look at any one result when they want to. It lives in `ux/` and is never part of the npm package or `npm run check`.
+tbx is used by people at a terminal and by agents through a shell. Manually reviewing every path through the CLI, for both kinds of user, does not scale. The testing workspace lets an agent do most of the reviewing, and lets the owner look at any one result when they want to. It lives in `test/`, next to the checks `npm run check` runs, but is never part of them or of the npm package.
 
 ## Four layers
 
 | Layer | Question it answers | Who runs it | Cost |
 |---|---|---|---|
 | 1. Component evals (`test/eval/`, `npm run eval`) | Does one model-backed part decide like the owner? | Owner, deliberately | Model calls |
-| 2. Screens (`ux/`, the workstation) | What exactly did the terminal show, and when? | Owner, in the browser | Free |
-| 3. Journeys as code (`ux/scenarios.js`) | Does a scripted operator still reach each checkpoint, and does the screen there still say the same thing? | Agent or owner, `npm run ux:compare` | Free |
-| 4. Agent journeys (`ux/agent/`) | Can a real agent, given only a task, get it done with tbx, and what did the CLI cost it on the way? | Owner, deliberately, `npm run ux:agent` | Model calls |
+| 2. Screens (`test/workspace/workstation/`) | What exactly did the terminal show, and when? | Owner, in the browser | Free |
+| 3. Journeys as code (`test/workspace/journeys/`) | Does a scripted operator still reach each checkpoint, and does the screen there still say the same thing? | Agent or owner, `npm run ux:compare` | Free |
+| 4. Agent journeys (`test/workspace/agents/`) | Can a real agent, given only a task, get it done with tbx, and what did the CLI cost it on the way? | Owner, deliberately, `npm run ux:agent` | Model calls |
 
 All four share the same ideas:
 
-- **A synthetic fixture world.** It contains a disposable collection, a local Git upstream, a stub npm registry and a throwaway HOME (`ux/fixture.ts`). Nothing real is read or changed, and nothing private ends up in the public repository.
+- **A synthetic fixture world.** It contains a disposable collection, a local Git upstream, a stub npm registry and a throwaway HOME (`test/support/world.ts`). Nothing real is read or changed, and nothing private ends up in the public repository.
 - **Checkpoints, not times.** Two runs are compared at a named point, defined by what is on the screen (or in the call log), never by elapsed time.
 - **Baseline and candidate.** Keep a run you trust, change the code, run again, and compare.
 - **Two kinds of report.** Each has a text or JSON report for agents and a view for the owner.
 
+## Layout
+
+Like a web framework's `test/` folder (Phoenix's `test/` with `test/support/`), everything that checks tbx lives under `test/`, and each kind of check has its own folder. `test/workspace/README.md` shows the tree.
+
+- `test/support/` is shared: the fixture builders and fake services the black-box tests use, and the fixture world (`world.ts`) the workspace runs in. Nothing in it depends on the workspace.
+- `test/*.test.ts` is `npm test`. `test/eval/` is layer 1.
+- `test/workspace/` holds layers 2 to 4: `workstation/`, `journeys/`, `agents/`, and `prototypes/` for product experiments the journeys drive. It has its own `package.json`, so wterm and OpenTUI stay out of the root install and CI. `tsc` checks its TypeScript with the rest of `test/`.
+- `test/.results/` holds every result, never committed: `eval/`, `journeys/baseline/` and `journeys/candidate/`, `agents/`, and the workstation's built page. `test/workspace/paths.ts` names them.
+
+`demo/` stays at the root: it ships in the npm package for `tbx verify` and is also a fixture. `scripts/` holds release checks (bundle size, package contents), not tests.
+
 ## Journeys as code: the scenario format
 
-`ux/scenarios.js` exports one list. A scenario is:
+`test/workspace/journeys/scenarios.js` exports one list. A scenario is:
 
 ```js
 {
   id: "review",                         // cast files are <id>-<cols>.cast
   title: "OpenTUI review prototype",
   label: "Inspect updates · OpenTUI prototype",  // shown above the terminal
-  run: { node: ["ux/review.mjs", "{pending}"], ffi: true },  // or { tbx: ["upgrade", "--preview"] }
+  run: { node: ["test/workspace/prototypes/review.mjs", "{pending}"], ffi: true },  // or { tbx: ["upgrade", "--preview"] }
   setup: "missing-source",              // optional, a named fixture change made before the run
   steps: [                              // the scripted operator, in order
     { waitFor: "Cancel", delay: 0.8, key: "down" },
@@ -67,7 +78,7 @@ A second model then reads the task, the call log, the agent's final answer and t
 { "seq": 2, "rubric": "next action", "severity": "major|minor", "observation": "...", "suggestion": "..." }
 ```
 
-Results go to `ux/.agent/<run>/` (not committed). The workstation's Agent journeys view shows a run as a sequence of calls, each with its output, the agent's text between them, and the judge's findings attached to the call they name.
+Results go to `test/.results/agents/<run>/` (not committed). The workstation's Agent journeys view shows a run as a sequence of calls, each with its output, the agent's text between them, and the judge's findings attached to the call they name.
 
 The first trial uses Claude Code (`claude -p`), with no user settings, MCP servers or session saved, and one simple task, run three times. The agent starts cold: it knows the tool's name and nothing else, so the trial measures how well the CLI explains itself. A later variant gives it tbx's own agent skill, to measure the skill as well.
 
@@ -92,3 +103,14 @@ Task `apply-ready`, Claude Code with Sonnet, three runs (plus one with Haiku): e
 5. A server update "needs review" without saying why, and its diff is only a link to npm (2 of 3).
 
 The first runs also showed a fixture gap, since fixed: the collection was not a Git repository, so `upgrade` could not commit.
+
+Findings 1 to 3 were fixed in `6966594`: the summary names the command for what is ready and how to read and apply what needs review; `outdated` puts catalog notes after it, under "For the catalog review pass (upgrades do not need it)"; `upgrade` names unread approvals by the plugin path and says there is nothing to do now.
+
+## Second trial (2026-12-01, after `6966594`)
+
+Same task and model, three runs: all passed, in 7 to 9 calls, reading 7,800 to 9,100 characters, about $0.04 per run. Major findings went from 4 (in two runs) to 1, which is finding 5. No agent relayed "Approved without reading" any more. All three still mentioned the catalog, but as optional and "upgrades don't depend on it". New findings in at least two of three runs, all minor:
+
+6. `--reviewed [<plugin-or-server>...]` is a placeholder; agents guessed the name form (`p1`, `servers/tool.json`, `@example/tool`). Print the command with the actual names.
+7. `upgrade --preview` ends without the command that applies what it marked (`--yes` once the user approved).
+8. After applying, `upgrade --yes` repeats the Ready and Needs review lists before the outcome, and says nothing about what is still held.
+9. `outdated` after an upgrade still prints the full catalog section; "nothing to do now" in `upgrade` and "read them, then `tbx catalog reviewed`" in `outdated` read as a contradiction.

@@ -1,5 +1,5 @@
-// Compares the kept baseline (ux/.baseline/) with the current capture (ux/.generated/) at every checkpoint
-// of ux/scenarios.js, headlessly, in the Ghostty core the workstation uses. `--json` prints the result as data.
+// Compares the kept baseline with the current capture (test/.results/journeys/) at every checkpoint
+// of scenarios.js, headlessly, in the Ghostty core the workstation uses. `--json` prints the result as data.
 // Exits with 1 when the candidate misses a checkpoint the baseline reaches, or a line a checkpoint reads differs.
 import fs from "node:fs"
 import path from "node:path"
@@ -8,7 +8,7 @@ import { GhosttyCore } from "@wterm/ghostty"
 import { findCheckpoint, keyLabel, parseCast } from "./replay.js"
 import { scenario } from "./scenarios.js"
 
-const dir = import.meta.dirname
+import { journeys } from "../paths.ts"
 const wasm = fileURLToPath(import.meta.resolve("@wterm/ghostty/ghostty-vt.wasm"))
 // The core fetches its WASM by URL, and Node's fetch does not read files.
 const fetchUrl = globalThis.fetch
@@ -17,7 +17,7 @@ globalThis.fetch = async (url, init) => String(url) === wasm
   : fetchUrl(url, init)
 
 function readIndex(folder) {
-  const file = path.join(dir, folder, "recordings.json")
+  const file = path.join(folder, "recordings.json")
   if (!fs.existsSync(file)) return null
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"))
   const capture = Array.isArray(parsed) ? { recordings: parsed } : parsed
@@ -25,7 +25,7 @@ function readIndex(folder) {
   return { ...capture, folder }
 }
 async function find(capture, item, checkpoint) {
-  const session = parseCast(fs.readFileSync(path.join(dir, capture.folder, item.file), "utf8"))
+  const session = parseCast(fs.readFileSync(path.join(capture.folder, item.file), "utf8"))
   const core = await GhosttyCore.load({ wasmPath: wasm })
   core.init(session.grid.cols, session.grid.rows)
   try {
@@ -42,7 +42,7 @@ const describe = capture => [
 ].filter(Boolean).join(" · ")
 
 const json = process.argv.includes("--json")
-const baseline = readIndex(".baseline"), candidate = readIndex(".generated")
+const baseline = readIndex(journeys.baseline), candidate = readIndex(journeys.candidate)
 if (!candidate) {
   console.error("No capture: run npm run ux:capture.")
   process.exit(2)

@@ -1,13 +1,13 @@
-// The synthetic world every workstation run uses: a disposable collection (a Git repository), a local Git upstream with
+// The synthetic world every journey and agent trial uses (test/workspace/): a disposable collection (a Git repository), a local Git upstream with
 // one new commit, a stub npm registry and a throwaway HOME. Nothing real is read or changed.
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import "./fixed-dates.ts"
-import { approveAll, git, upstreamRepo, write } from "../test/fixtures.ts"
-import { approved, serverInput, sourceEntry } from "../test/helpers.ts"
+import { approveAll, git, upstreamRepo, write } from "./fixtures.ts"
+import { approved, serverInput, sourceEntry } from "./helpers.ts"
 
-export const repo = path.resolve(import.meta.dirname, "..")
+export const repo = path.resolve(import.meta.dirname, "../..")
 export const cli = path.join(repo, "dist/tbx.mjs")
 
 export interface Fixture {

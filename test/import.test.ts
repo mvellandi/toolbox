@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { GIT_ENV, git, write } from "./fixtures.ts"
-import { storeFiles, storeFixture, tbx, tmpDir, wordsmith, wordsmithInputs } from "./helpers.ts"
+import { GIT_ENV, git, write } from "./support/fixtures.ts"
+import { storeFiles, storeFixture, tbx, tmpDir, wordsmith, wordsmithInputs } from "./support/helpers.ts"
 
 const MIT = "MIT License\n\nCopyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software...\n"
 const skill = (name: string) => `---\nname: ${name}\ndescription: ${name} things.\n---\n\n# ${name}\n`
