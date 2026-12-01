@@ -38,6 +38,7 @@
     "ux:capture": "npm run build && node ux/capture.ts",
     "ux:baseline": "node ux/baseline.mjs",
     "ux:serve": "node ux/serve.mjs",
+    "ux:compare": "node ux/compare.mjs",
     "ux": "npm run ux:capture && node ux/serve.mjs"
   },
   "dependencies": {

@@ -2,7 +2,8 @@ import { GhosttyCore } from "@wterm/ghostty"
 import { WTerm } from "@wterm/dom"
 import "@wterm/dom/css"
 import "./style.css"
-import { actions, findAction, parseCast } from "./actions.js"
+import { findCheckpoint, keyLabel, parseCast } from "./replay.js"
+import { scenario } from "./scenarios.js"
 
 const $ = id => document.getElementById(id)
 const wasmPath = "/ghostty-vt.wasm"
@@ -117,16 +118,17 @@ $("restart").onclick = () => mount(0, true)
 $("end").onclick = () => mount(session.duration, false)
 slider.onchange = () => mount(Number(slider.value), false)
 
-// Comparison at a named action
+// Comparison at a checkpoint
 
-const recordingSelect = $("compare-recording"), actionSelect = $("compare-action"), result = $("compare-result")
-const comparable = candidate.recordings.filter(item => actions[item.scenario])
+const recordingSelect = $("compare-recording"), checkpointSelect = $("compare-action"), result = $("compare-result")
+const checkpointsOf = item => scenario(item.scenario)?.checkpoints ?? []
+const comparable = candidate.recordings.filter(item => checkpointsOf(item).length)
 for (const item of comparable) recordingSelect.add(new Option(item.title, item.file))
 let comparison = 0, compareTerminals = []
 
 function fillActions() {
   const item = comparable[recordingSelect.selectedIndex]
-  actionSelect.replaceChildren(...(item ? actions[item.scenario].map(action => new Option(action.name, action.id)) : []))
+  checkpointSelect.replaceChildren(...(item ? checkpointsOf(item).map(checkpoint => new Option(checkpoint.name, checkpoint.id)) : []))
 }
 function describeCapture(capture, item, grid) {
   const when = capture.capturedAt ? ` · captured ${new Date(capture.capturedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""
@@ -142,9 +144,9 @@ async function compare() {
   for (const term of compareTerminals) term.destroy()
   compareTerminals = []
   const item = comparable[recordingSelect.selectedIndex]
-  if (!item) return notice("No recording in the current capture has a named action.")
-  const action = actions[item.scenario].find(candidateAction => candidateAction.id === actionSelect.value)
-  history.replaceState(null, "", `#compare/${item.file}/${action.id}`)
+  if (!item) return notice("No recording in the current capture has a checkpoint.")
+  const checkpoint = checkpointsOf(item).find(each => each.id === checkpointSelect.value)
+  history.replaceState(null, "", `#compare/${item.file}/${checkpoint.id}`)
   if (!baseline) return notice("No baseline is kept. Run npm run ux:baseline to keep the current capture, then capture again to make a candidate.")
   const base = baseline.recordings.find(other => other.file === item.file)
   if (!base) return notice(`The baseline has no ${item.title} recording (${item.file}).`)
@@ -153,21 +155,19 @@ async function compare() {
     side.session = await readSession(side.item)
     const core = await GhosttyCore.load({ wasmPath })
     core.init(side.session.grid.cols, side.session.grid.rows)
-    side.found = findAction(core, side.session, action)
+    side.found = findCheckpoint(core, side.session, checkpoint)
     core.dispose()
   }
   if (token !== comparison) return
 
   const missing = sides.filter(side => !side.found.reached)
   const verdict = missing.length === 0
-    ? el("p", { className: "verdict" }, `Both recordings reach ${action.name}. Each is paused at the first complete screen after ${action.keyName} where ${action.selected} is selected and its review details are visible.`)
-    : el("div", { className: "verdict missing", role: "alert" }, ...missing.map(side => el("p", {}, el("strong", {}, `${side.role} never reaches ${action.name}`), `: ${side.found.reason}. Its final screen is shown.`)))
+    ? el("p", { className: "verdict" }, `Both recordings reach ${checkpoint.name}. Each is paused at ${checkpoint.description}.`)
+    : el("div", { className: "verdict missing", role: "alert" }, ...missing.map(side => el("p", {}, el("strong", {}, `${side.role} never reaches ${checkpoint.name}`), `: ${side.found.reason}. Its final screen is shown.`)))
 
   const rows = [
-    ["Selected", found => found.screen.selected],
-    ["Why it needs review", found => found.screen.details],
-    ["Continue or cancel", found => found.screen.keys ?? "Not on screen"],
-    ["On screen at", found => `${seconds(found.at)}, ${Math.round((found.at - found.keyAt) * 1000)} ms after ${action.keyName}`]
+    ...Object.keys(checkpoint.reads ?? {}).map(label => [label, found => found.reads[label] ?? "Not on screen"]),
+    ["On screen at", found => checkpoint.after ? `${seconds(found.at)}, ${Math.round((found.at - found.keyAt) * 1000)} ms after ${keyLabel(checkpoint.after)}` : seconds(found.at)]
   ]
   const table = el("table", { className: "summary" },
     el("thead", {}, el("tr", {}, el("td"), ...sides.map(side => el("th", { scope: "col" }, side.role)))),
@@ -183,8 +183,8 @@ async function compare() {
   for (const side of sides) {
     const host = el("div")
     const status = side.found.reached
-      ? `${action.keyName} at ${seconds(side.found.keyAt)} · result on screen at ${seconds(side.found.at)}`
-      : `Never reaches ${action.name} · final screen at ${seconds(side.session.duration)}`
+      ? `${checkpoint.after ? `${keyLabel(checkpoint.after)} at ${seconds(side.found.keyAt)} · ` : ""}on screen at ${seconds(side.found.at)}`
+      : `Never reaches ${checkpoint.name} · final screen at ${seconds(side.session.duration)}`
     panes.append(el("figure", { className: `terminal-frame pane${side.found.reached ? "" : " missing"}` },
       el("figcaption", {},
         el("div", { className: "pane-title" }, el("strong", {}, side.role), ` · ${side.session.grid.cols} columns`),
@@ -198,7 +198,7 @@ async function compare() {
   }
 }
 recordingSelect.onchange = () => { fillActions(); compare() }
-actionSelect.onchange = compare
+checkpointSelect.onchange = compare
 
 // Views
 
@@ -223,9 +223,9 @@ theme.onchange = () => {
   for (const host of document.querySelectorAll("[data-terminal]")) host.classList.toggle("theme-light", theme.value === "light")
 }
 
-const [view, file, actionId] = location.hash.slice(1).split("/")
+const [view, file, checkpointId] = location.hash.slice(1).split("/")
 const start = comparable.findIndex(item => item.file === file)
 if (start >= 0) recordingSelect.selectedIndex = start
 fillActions()
-if (actionId && [...actionSelect.options].some(option => option.value === actionId)) actionSelect.value = actionId
+if (checkpointId && [...checkpointSelect.options].some(option => option.value === checkpointId)) checkpointSelect.value = checkpointId
 await show(view === "compare" ? "compare" : "playback")

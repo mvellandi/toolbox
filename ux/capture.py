@@ -1,7 +1,8 @@
-"""Write an asciicast v3 session to stdout. Only fixture keystrokes are recorded.
+"""Write an asciicast v3 session to stdout. Only the scripted operator's input is recorded.
 
+Arguments: columns, the operator's steps as JSON ([{"waitFor", "delay", "data"}], see capture.ts), the command.
+A step waits until the output since the previous step contains waitFor, then delay seconds, then sends data.
 UX_STARTUP_DELAY (seconds) holds the command back before it starts, as a slow start would.
-UX_REVIEW_KEYS (key names, default "down q") is what the scripted operator presses in the review.
 """
 import codecs
 import errno
@@ -16,8 +17,8 @@ import sys
 import termios
 import time
 
-KEYS = {"down": "\x1b[B", "up": "\x1b[A", "q": "q"}
-cols, scenario, *command = sys.argv[1:]
+cols, steps, *command = sys.argv[1:]
+steps = json.loads(steps)
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, int(cols), 0, 0))
 print(json.dumps({"version": 3, "term": {"cols": int(cols), "rows": 24, "type": "xterm-256color"}}))
@@ -35,17 +36,20 @@ def event(kind, value):
 time.sleep(float(os.environ.get("UX_STARTUP_DELAY") or 0))
 process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
-keys = []
-pending_demo = scenario == "review"
+seen = ""
+due = None
 try:
     while True:
         now = time.monotonic()
         if now - start > 20:
             raise TimeoutError("terminal command timed out")
-        if keys and now >= keys[0][0]:
-            _, key = keys.pop(0)
-            os.write(master, key.encode())
-            event("i", key)
+        if steps and due is None and steps[0]["waitFor"] in seen:
+            due = now + steps[0]["delay"]
+        if due is not None and now >= due:
+            data = steps.pop(0)["data"]
+            os.write(master, data.encode())
+            event("i", data)
+            seen, due = "", None
         if not select.select([master], [], [], 0.05)[0]:
             continue
         try:
@@ -59,10 +63,7 @@ try:
         data = decoder.decode(chunk)
         if data:
             event("o", data)
-        if pending_demo and "Cancel" in data:
-            names = (os.environ.get("UX_REVIEW_KEYS") or "down q").split()
-            keys = [(now + 0.8 + 1.4 * i, KEYS[name]) for i, name in enumerate(names)]
-            pending_demo = False
+            seen += data
     tail = decoder.decode(b"", final=True)
     if tail:
         event("o", tail)
