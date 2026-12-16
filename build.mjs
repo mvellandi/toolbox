@@ -2,13 +2,24 @@
 import { build } from "esbuild"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { bundleView } from "./scripts/view-bundle.mjs"
 
-// `import x from "./file.js?text"`: the file's contents as a string (the draft view's assets).
+// The draft view's assets as strings: `import x from "./file.css?text"` is the file's contents, and
+// `import x from "./main.ts?browser"` is that entry bundled for the browser.
+const views = []
 const asText = {
   name: "text-suffix",
   setup(b) {
-    b.onResolve({ filter: /\?text$/ }, (args) => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -5)), namespace: "text" }))
+    b.onResolve({ filter: /\?(text|browser)$/ }, (args) => {
+      const [file, kind] = args.path.split("?")
+      return { path: path.resolve(args.resolveDir, file), namespace: kind }
+    })
     b.onLoad({ filter: /.*/, namespace: "text" }, (args) => ({ contents: readFileSync(args.path, "utf8"), loader: "text" }))
+    b.onLoad({ filter: /.*/, namespace: "browser" }, async (args) => {
+      const view = await bundleView(args.path)
+      views.push(view.metafile)
+      return { contents: view.code, loader: "text" }
+    })
   }
 }
 
@@ -50,7 +61,7 @@ const review = await build({
 })
 // Licenses of the npm packages inside the bundles, shipped next to them.
 const packages = new Set()
-for (const input of [...Object.keys(result.metafile.inputs), ...Object.keys(review.metafile.inputs)]) {
+for (const input of [result, review, ...views.map((metafile) => ({ metafile }))].flatMap(({ metafile }) => Object.keys(metafile.inputs))) {
   const m = input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//)
   if (m) packages.add(m[1])
 }

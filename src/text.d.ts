@@ -9,3 +9,9 @@ declare module "*?text" {
   const text: string
   export default text
 }
+
+// A browser entry bundled and imported as text with a `?browser` suffix (build.mjs): the draft view.
+declare module "*?browser" {
+  const text: string
+  export default text
+}

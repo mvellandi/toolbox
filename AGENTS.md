@@ -4,7 +4,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 
 ## Commands
 
-- `npm run check`: typecheck (TypeScript 7, unused code is an error), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
+- `npm run check`: typecheck (TypeScript 7, unused code is an error; the draft view is a second project with the DOM types, `src/draft/view/tsconfig.json`), the JSON Schemas are current (`npm run schemas` writes `schemas/` from the Effect schemas), bundle (`dist/tbx.mjs`), size budget, the npm pack allowlist (`scripts/check-pack.mjs`), tests. Run it before every commit.
 - When a change alters what tbx prints (messages, summaries, hints, interactive screens), also run `npm run ux:capture && npm run ux:compare` and report what changed at each checkpoint. It is free and offline. It needs the workspace dependencies once: `npm ci --prefix test/workspace`. A difference you intended is accepted by the owner (`npm run ux:baseline -- --replace`); don't replace the baseline yourself unless asked.
 - `npm test` and `npm run check` use fixtures and fake providers. Run `npm run eval` (model reviewer evals) or `npm run ux:agent` (live agent journeys) only when the owner asks, because they call models. `npm run ux:agent:report` reads saved runs without model calls. See the [testing workspace README](test/workspace/README.md) for recordings, baseline comparisons, and agent tasks.
 
@@ -17,7 +17,7 @@ Rules and lessons for agents working in this repository. The rewrite's plan and 
 - Pin dependencies exactly. Import `@effect/platform-node` by subpath (`/NodeRuntime`, `/NodeServices`): the barrel pulls Redis, `ws` and `undici` into the bundle.
 - Offline commands never touch the network: git runs with `GIT_NO_LAZY_FETCH=1` (the source caches are blobless clones).
 
-## Effect 4 (4.1.6)
+## Effect 4 (4.2.1)
 
 The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_modules/effect/ai-docs/src/` (CLI: `70_cli`, services: `01_effect/03_services`, child processes: `60_child-process`, schema: `01_effect/02_schema`). Trust them over memory; v4 differs from v3.
 
@@ -29,6 +29,7 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 - `Argument.variadic()`, `Flag.optional` (an `Option`), `Flag.withDefault`.
 - Child processes: `ChildProcessSpawner` and `ChildProcess.make(cmd, args, { env, extendEnv, stdin, stderr })`; spawn is scoped.
 - Decode JSON files with `Schema.decodeUnknownEffect(Schema.fromJsonString(schema))`. Structs ignore unknown fields.
+- The draft view (`tbx draft --view`) is an Effect UI app (`effect/ui`, experimental; guides in `node_modules/effect/ai-docs/src/90_ui/`). Server reads are `Query.Service`s, writes are `Command.Service`s, all through `DraftApi`. Helpers that take `h` are typed from `EditorDef.fragment`, and extra children as `View.Children<Msg, never>`; a looser type turns the component's requirements into `unknown` and the mount stops compiling.
 
 ## Layout
 
@@ -38,6 +39,7 @@ The package ships its own docs: `node_modules/effect/AGENTS.md` and `node_module
 - `src/curation/`: toolbox contents, the catalog (`catalog.ts`) and the import gate (`gate.ts`: every import, build, upgrade and project server needs an `allow` at its input), outdated; access and availability (`availability.ts`: what this user can install, checked offline); recipe adjustments (pure functions; builds depend on their exact bytes), `build`, `settle` (rebuild what a recipe change touches, record outputs, bump versions) and the edit operations (`edit.ts`). The model reviewer is a port (`reviewer.ts`), configured per user.
 - `src/acquisition/`: vendor adapters (`adapter.ts`, data in `adapters/`), the connector (`vendor.ts`), credential store (`secrets.ts`), token-to-host approvals, npm versions; git (offline by default; `clone`, `fetchBranches` and `fetchObjects` are the network calls, with a deadline and one retry), source cache, folders read from git into memory, digests.
 - `src/installation/`: project files (pin, receipt), status, approvals of an imported collection's MCP servers (`server-review.ts`), the planner (`plan.ts`: reads everything, refuses before writing) and the journaled writer (`journal.ts`: synchronous file calls on purpose; `TBX_FAIL_AT`/`TBX_FAULT_AT` inject faults in tests).
+- `src/draft/`: collaborative drafts (operations, storage, discovery, save) and the local draft server (`server.ts`). `view/` is the page, bundled for the browser by `scripts/view-bundle.mjs` and embedded in `dist/tbx.mjs` (`?browser` imports in `build.mjs`).
 - `src/harness/`: MCP translation per harness, the Codex TOML blocks, harness detection and the verified versions (`harnesses.json`, facts in `docs/harnesses.md`).
 - `agent-skills/`: the user-level skills `tbx agent-skill install` writes (`toolbox`, `toolbox-curate`), embedded in the bundle as text; tested with the package check.
 - `demo/`: the demo collection `tbx verify` installs, also a test fixture.
