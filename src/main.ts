@@ -7,6 +7,7 @@ import { build } from "./cli/build.ts"
 import { catalog } from "./cli/catalog.ts"
 import { check } from "./cli/check.ts"
 import { doctor } from "./cli/doctor.ts"
+import { draft } from "./cli/draft.ts"
 import { clear, mcp, recoverCommand, sync, trust, use, worktreeCreated } from "./cli/install.ts"
 import { collection } from "./cli/collection.ts"
 import { list } from "./cli/list.ts"
@@ -35,6 +36,7 @@ const tbx = Command.make("tbx").pipe(
     createCommand,
     check,
     doctor,
+    draft,
     dropCommand,
     importCommand,
     list,

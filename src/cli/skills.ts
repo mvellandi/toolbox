@@ -1,7 +1,7 @@
 import { Console, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import type { Contents } from "../curation/contents.ts"
-import { toolboxContents, toolboxPlugins } from "../curation/contents.ts"
+import { readToolboxContents } from "../curation/contents.ts"
 import { NoPin } from "../installation/errors.ts"
 import { toolboxList } from "../installation/pin.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
@@ -29,6 +29,7 @@ const print = (c: Contents, fromStore: boolean) =>
       yield* Console.log("\nMCP servers")
       for (const m of c.mcp) yield* Console.log(`  ${m.name.padEnd(width)}${m.from}`)
     }
+    for (const o of c.overlaps ?? []) yield* Console.log(`${o.plugin}/${o.to}: ${o.toolbox} leaves it out; ${o.by.join(" + ")} includes it.`)
     yield* Console.log("\nYour harness may also provide other skills and MCP servers; they are not part of this toolbox.")
   })
 
@@ -41,12 +42,12 @@ export const skills = Command.make(
     if (Option.isSome(toolbox)) {
       const names = toolbox.value.split(",").map((x) => x.trim()).filter(Boolean)
       for (const n of names) if (!(yield* s.hasToolbox(n))) return yield* new UnknownToolbox({ name: n })
-      c = yield* toolboxContents(names, yield* toolboxPlugins(names))
+      c = yield* readToolboxContents(names)
     } else {
       const files = yield* readProjectFiles(project)
       if (Option.isNone(files.pin)) return yield* new NoPin({ project: files.project })
       const names = toolboxList(files.pin.value)
-      c = yield* toolboxContents(names, yield* toolboxPlugins(names), files.pin.value.mcp ?? [])
+      c = yield* readToolboxContents(names, files.pin.value.mcp ?? [])
     }
     if (json) yield* Console.log(JSON.stringify(c, null, 2))
     else yield* print(c, Option.isSome(toolbox))

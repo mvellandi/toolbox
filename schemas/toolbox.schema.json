@@ -19,9 +19,32 @@
     "plugins": {
       "type": "array",
       "items": {
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "plugin": {
+                "type": "string"
+              },
+              "only": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "plugin",
+              "only"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
-      "description": "Plugins of the collection (plugins/<name>/)"
+      "description": "Whole plugin names or fixed subsets of recipe skill destinations"
     }
   },
   "required": [

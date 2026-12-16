@@ -7,10 +7,14 @@ import path from "node:path"
 import { Console, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
+import { Git } from "../acquisition/git.ts"
+import { Secrets } from "../acquisition/secrets.ts"
 import { HARNESSES, versionChecks } from "../harness/detect.ts"
 import { toolboxList } from "../installation/pin.ts"
+import { readToolboxContents } from "../curation/contents.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
+import { Store } from "../store/store.ts"
 import { loadCollection, project, store } from "./shared.ts"
 
 /** The harness and manager of the calling agent, from the process tree and the environment (best effort). */
@@ -101,14 +105,12 @@ export const report = Command.make(
     const owners = new Map<string, { kind: "skill" | "mcp"; plugin?: string; project?: true }>()
     const found = yield* loadCollection(store).pipe(Effect.option)
     const s = Option.getOrUndefined(found)
-    for (const t of s ? toolboxList(files.pin.value) : []) {
-      if (!s) break
-      if (!(yield* s.hasToolbox(t))) continue
-      for (const p of (yield* s.toolbox(t)).plugins) {
-        const found = yield* s.plugin(p).pipe(Effect.orElseSucceed(() => Option.none()))
-        if (Option.isNone(found)) continue
-        for (const k of found.value.skills) owners.set(k.name, { kind: "skill", plugin: p })
-        for (const id of found.value.servers) owners.set(id, { kind: "mcp", plugin: p })
+    if (s) {
+      const contents = yield* readToolboxContents(toolboxList(files.pin.value), [], true).pipe(
+        Effect.provideService(Store, s), Effect.option)
+      if (Option.isSome(contents)) {
+        for (const p of contents.value.plugins) for (const k of p.skills) owners.set(k.name, { kind: "skill", plugin: p.name })
+        for (const m of contents.value.mcp) owners.set(m.name, { kind: "mcp", plugin: m.from.slice("plugin ".length) })
       }
     }
     for (const id of files.pin.value.mcp ?? []) owners.set(id, { kind: "mcp", project: true })
@@ -155,5 +157,5 @@ export const report = Command.make(
     }
     out.push("Next: run `tbx sync` in a terminal in this folder, then start a new session.")
     yield* Console.log(out.join("\n"))
-  })
+  }, (effect) => effect.pipe(Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
 ).pipe(Command.withDescription("For agents: report missing skills or MCP servers (with advice), or log friction with a skill"))

@@ -16,8 +16,8 @@ function setup() {
   const { up } = upstreamRepo(root)
   const coll = path.join(root, "coll"), bin = path.join(root, "bin"), home = path.join(root, "home")
   fs.mkdirSync(bin)
-  // A fake npm: every package's newest version is 1.1.0, published on 2026-11-20.
-  stubNpm(bin, "2026-11-20T00:00:00.000Z")
+  // Keep the age in the preview stable, as in the workstation fixture.
+  stubNpm(bin, new Date(Date.now() - 11 * 86_400_000 - 3_600_000).toISOString())
   const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", HOME: home, XDG_CACHE_HOME: path.join(home, "xdg"), XDG_CONFIG_HOME: path.join(home, "config"), PATH: `${bin}${path.delimiter}${process.env.PATH}` }
   assert.equal(tbx(["collection", "init", "--dir", coll]).status, 0)
   write(coll, {

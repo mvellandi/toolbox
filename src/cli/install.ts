@@ -18,7 +18,7 @@ import { applyOps, inspectJournal, recover, RecoveryNeeded } from "../installati
 import type { Op } from "../installation/journal.ts"
 import type { Pin } from "../installation/pin.ts"
 import { toolboxList } from "../installation/pin.ts"
-import { loadPlugin, mainCheckout, plan, PlanRefused, trustOps } from "../installation/plan.ts"
+import { loadPlugin, mainCheckout, plan, PlanRefused, resolveInstallSelection, selectedInstall, trustOps } from "../installation/plan.ts"
 import type { Environment, Want } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import type { Receipt } from "../installation/receipt.ts"
@@ -26,6 +26,7 @@ import { emptyHarness } from "../installation/receipt.ts"
 import { approveServer, pluginServerDigest, runsBundledCode, serverDigest, serverSummary } from "../installation/server-review.ts"
 import { digest } from "../acquisition/folder.ts"
 import { statusLines } from "../installation/status.ts"
+import { toolboxPluginName } from "../store/schema.ts"
 import { Store } from "../store/store.ts"
 import { project, store, withCollection } from "./shared.ts"
 
@@ -70,10 +71,17 @@ const prepare = Effect.fnUntraced(function*(projectArg: string) {
  * private not in the cache), the plugins that cannot be installed at all, and the builds the
  * cache lacks, made now. A part that should be there and cannot be built still refuses.
  */
-const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<string>, fetch: boolean) {
+const prepareBuilds = Effect.fnUntraced(function*(selection: Effect.Success<ReturnType<typeof resolveInstallSelection>>, fetch: boolean) {
   const s = yield* Store
-  const names = new Set<string>()
-  for (const t of toolboxes) if (yield* s.hasToolbox(t)) for (const p of (yield* s.toolbox(t)).plugins) names.add(p)
+  const empty = (skip: ReadonlySet<string>) => selection.defs
+    .filter((d) => d.plugins.length && d.plugins.every((p) => skip.has(toolboxPluginName(p)))).map((d) => d.name)
+  if (selection.fixed) {
+    const found = yield* selectedInstall(selection, { fetch })
+    if (found.built.length) yield* Console.log(`Built ${found.built.join(", ")}.`)
+    const lines = yield* leftOutLines(found.leftOut, found.notInstalled, empty(found.skip))
+    return { leave: found.leave, skip: found.skip, leftOut: found.leftOut, notInstalled: found.notInstalled, lines }
+  }
+  const names = selection.resolution.plugins.map((p) => p.plugin)
   const left = yield* unavailableParts(names)
   const leave = new Map<string, Set<string>>()
   for (const l of left) leave.set(l.plugin, (leave.get(l.plugin) ?? new Set()).add(l.to))
@@ -116,12 +124,10 @@ const prepareBuilds = Effect.fnUntraced(function*(toolboxes: ReadonlyArray<strin
     }
   }
   for (const b of broken) skip.add(b.plugin)
-  const emptyToolboxes: Array<string> = []
-  for (const t of toolboxes) {
-    const ps = (yield* s.hasToolbox(t)) ? (yield* s.toolbox(t)).plugins : []
-    if (ps.length && ps.every((p) => skip.has(p))) emptyToolboxes.push(t)
+  return {
+    leave, skip, leftOut: left.filter((l) => !broken.some((b) => b.plugin === l.plugin)),
+    notInstalled: broken, lines: yield* leftOutLines(left, broken, empty(skip))
   }
-  return { leave, skip, left, broken, emptyToolboxes, lines: yield* leftOutLines(left, broken, emptyToolboxes) }
 })
 
 const pinFor = (toolboxes: ReadonlyArray<string>, mcp: ReadonlyArray<string>, old: Option.Option<Pin>): Pin | undefined => {
@@ -144,23 +150,23 @@ const install = Effect.fnUntraced(function*(projectArg: string, wantOf: (pin: Op
 }) {
   const { project, state, files, current } = yield* prepare(projectArg)
   const want = wantOf(files.pin, current)
-  const avail = yield* prepareBuilds(want.toolboxes, o.fetch)
+  const selection = yield* resolveInstallSelection(want)
+  const avail = yield* prepareBuilds(selection, o.fetch)
   if (o.complete && avail.lines.length) {
     return yield* new PlanRefused({ reason: `incomplete (--complete), nothing was changed:\n  ${avail.lines.slice(0, -1).join("\n  ")}` })
   }
   const env = yield* environment
   const p = yield* plan(project, want, {
     env, current, agentsMd: o.agentsMd, trust: o.trust, force: o.force,
-    leave: avail.leave, skip: avail.skip,
-    leftOut: avail.left.filter((l) => !avail.broken.some((b) => b.plugin === l.plugin)),
-    notInstalled: avail.broken
+    selection, ...avail
   })
   for (const w of p.warnings) yield* Console.error(`warning: ${w}`)
   const reviewLines = p.review.map((r) => `MCP server ${r.server} needs your review before it runs: it ${r.summary}. Approve it with \`tbx mcp approve ${r.server}\`, then \`tbx sync\`.`)
   if (o.complete && reviewLines.length) {
     return yield* new PlanRefused({ reason: `incomplete (--complete), nothing was changed:\n  ${reviewLines.join("\n  ")}` })
   }
-  const notes = [...reviewLines, ...avail.lines]
+  const overlapLines = selection.resolution.overlaps.map((o) => `${o.plugin}/${o.to}: ${o.toolbox} leaves it out; ${o.by.join(" + ")} includes it.`)
+  const notes = [...overlapLines, ...reviewLines, ...avail.lines]
   if (!p.changed) {
     yield* Console.log(o.upToDate(want))
     for (const line of notes) yield* Console.log(line)

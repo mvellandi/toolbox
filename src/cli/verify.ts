@@ -12,12 +12,15 @@ import path from "node:path"
 import { Config, Console, Effect, Option } from "effect"
 import { Command, Flag } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
+import { Git } from "../acquisition/git.ts"
+import { Secrets } from "../acquisition/secrets.ts"
 import { entryWrite } from "../curation/catalog.ts"
 import { serverInput } from "../curation/gate.ts"
 import { harnessEntries, onPath, userRecordFile, versionChecks, installedVersion } from "../harness/detect.ts"
 import type { Op } from "../installation/journal.ts"
 import { applyOps } from "../installation/journal.ts"
 import { toolboxList } from "../installation/pin.ts"
+import { readToolboxContents } from "../curation/contents.ts"
 import { kimiTrustFile, PlanRefused } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { REPORTS, REPORTS_FALLBACK } from "../installation/texts.ts"
@@ -152,18 +155,13 @@ export const verify = Command.make(
       const pin = Option.getOrUndefined(files.pin)
       if (!pin) return yield* new PlanRefused({ reason: `no toolbox pin in ${dir} (.agents/toolbox.json)` })
       const expected = yield* Effect.gen(function*() {
-        const s = yield* Store
-        const skills: Array<string> = [], userSkills: Array<string> = [], mcp: Array<string> = [...(pin.mcp ?? [])]
-        for (const t of toolboxList(pin)) {
-          for (const p of (yield* s.toolbox(t)).plugins) {
-            const found = yield* s.plugin(p).pipe(Effect.orElseSucceed(() => Option.none()))
-            if (Option.isNone(found)) continue
-            for (const k of found.value.skills) (k.userOnly ? userSkills : skills).push(k.name)
-            mcp.push(...found.value.servers)
-          }
-        }
-        return { skills, userSkills, mcp }
-      }).pipe(Effect.provide(Store.layer(store)))
+        const c = yield* readToolboxContents(toolboxList(pin), pin.mcp ?? [])
+        const skills = c.plugins.flatMap((p) => p.skills)
+        const pending = new Set(Option.getOrUndefined(files.receipt)?.needsReview?.map((r) => r.server))
+        const mcp = c.mcp.filter((m) => !pending.has(m.name) &&
+          ![...pending].some((id) => id.replace("/", "-").replace(/[^A-Za-z0-9_-]/g, "-") === m.name)).map((m) => m.name)
+        return { skills: skills.filter((k) => !k.userOnly).map((k) => k.name), userSkills: skills.filter((k) => k.userOnly).map((k) => k.name), mcp }
+      }).pipe(Effect.provide(Store.layer(store)), Effect.provide(Git.layer), Effect.provide(Secrets.layer))
       const logFile = path.join(logDir, "last-project-run.log")
       fs.writeFileSync(logFile, `tbx verify --project ${dir} ${new Date().toISOString()}\n`)
       yield* Console.log(`Expected (toolbox ${toolboxList(pin).join(" + ") || "none"}): ${expected.skills.length} skills, ${expected.mcp.length} MCP servers. Asking each harness (one model call each)...`)

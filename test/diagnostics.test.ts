@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { write } from "./support/fixtures.ts"
+import { verifiedHarnesses, write } from "./support/fixtures.ts"
 import { TBX, tbx, tmpDir } from "./support/helpers.ts"
 
 const DEMO = path.resolve(import.meta.dirname, "..", "demo")
@@ -31,6 +31,7 @@ const ok = (r: { status: number | null; stdout: string; stderr: string }, what: 
 
 test("doctor: up to date after use; says what sync would change; trust, hook and git checks", () => {
   const m = machine("tbx-doctor-")
+  verifiedHarnesses(m.env.XDG_STATE_HOME)
   ok(tbx(["use", "demo", "--project", m.project, "--store", DEMO], m.env), "use")
   const fine = ok(tbx(["doctor", "--project", m.project, "--store", DEMO], m.env), "doctor")
   assert.match(fine, /^ok {4}pin: toolbox demo\n/)

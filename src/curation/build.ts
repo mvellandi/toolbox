@@ -53,7 +53,39 @@ export interface PluginBuild {
   readonly problems?: ReadonlyArray<Problem>
   /** Why the plugin is not usable without the parts left out (`BuildOptions.leave`). */
   readonly broken?: string
+  /** The links behind `broken`, one per file and skill linked to. */
+  readonly gaps?: ReadonlyArray<DanglingLink>
 }
+
+/** A built Markdown file that links to a skill left out. */
+export interface DanglingLink {
+  /** The file, relative to the plugin. */
+  readonly file: string
+  readonly plugin: string
+  readonly skill: string
+}
+
+/**
+ * The links from built Markdown files of `plugin` to skills in `left` (`<plugin>/<skill>`), in
+ * file order and without repeats: what makes a build with parts left out unusable.
+ */
+export const danglingLinks = (entries: ReadonlyArray<Entry>, plugin: string, left: ReadonlySet<string>): Array<DanglingLink> => {
+  const seen = new Set<string>()
+  const out: Array<DanglingLink> = []
+  for (const e of entries) {
+    if (e.mode === "link" || !e.path.endsWith(".md")) continue
+    for (const [p, skill] of builtLinks(decoder.decode(e.data), plugin)) {
+      const id = `${e.path}\0${p}/${skill}`
+      if (!left.has(`${p}/${skill}`) || seen.has(id)) continue
+      seen.add(id)
+      out.push({ file: e.path, plugin: p, skill })
+    }
+  }
+  return out
+}
+
+/** One dangling link as `broken` names it. */
+export const describeDangling = (d: DanglingLink, from: string) => `${d.file} links to ${d.plugin === from ? "" : `${d.plugin}/`}${d.skill}`
 
 export interface BuildOptions {
   readonly sources: Readonly<Record<string, Source>>
@@ -229,13 +261,12 @@ export const buildPlugins = Effect.fnUntraced(function*(targets: ReadonlyArray<P
       else for (const e of r.folder) entries.push({ ...e, path: under(part.to, e.path) })
     }
     const key = buildKey(manifest, recipe, index)
-    const dangling = leftSkills.size
-      ? entries.filter((e) => e.mode !== "link" && e.path.endsWith(".md")).flatMap((e) =>
-        builtLinks(decoder.decode(e.data), plugin).filter(([p, k]) => leftSkills.has(`${p}/${k}`)).map(([p, k]) => `${e.path} links to ${p === plugin ? "" : `${p}/`}${k}`)
-      )
-      : []
+    const gaps = leftSkills.size ? danglingLinks(entries, plugin, leftSkills) : []
     if (!complete) builds.push({ plugin, key, parts: reports })
-    else if (dangling.length) builds.push({ plugin, key, parts: reports, broken: `it needs parts that were left out (${[...new Set(dangling)].join("; ")})` })
+    else if (gaps.length) {
+      const broken = `it needs parts that were left out (${[...new Set(gaps.map((g) => describeDangling(g, plugin)))].join("; ")})`
+      builds.push({ plugin, key, parts: reports, broken, gaps })
+    }
     else {
       const folder = entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
       // A plugin that would install badly fails here, not at `use`.

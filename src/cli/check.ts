@@ -5,6 +5,7 @@ import { checkCollection } from "../curation/check.ts"
 import type { Problem } from "../packages/problem.ts"
 import { error, errors, render, warnings } from "../packages/problem.ts"
 import { emptyCatalog } from "../store/catalog-schema.ts"
+import { toolboxPluginName } from "../store/schema.ts"
 import { Store } from "../store/store.ts"
 import type { ItemKind } from "../store/store.ts"
 import { inCollection, json, store, withCollection } from "./shared.ts"
@@ -39,7 +40,7 @@ export const check = Command.make(
         plugins.set(m.root, ps)
         const tbs = yield* m.toolboxNames
         const defs = yield* Effect.forEach(tbs, (t) => m.toolbox(t).pipe(Effect.orElseSucceed(() => ({ plugins: [] as ReadonlyArray<string> }))))
-        used.set(m.root, defs.flatMap((d) => d.plugins))
+        used.set(m.root, defs.flatMap((d) => d.plugins.map(toolboxPluginName)))
         names("toolbox", tbs, m.root)
         names("plugin", ps, m.root)
         names("source", Object.keys(yield* m.sources.pipe(Effect.orElseSucceed(() => ({})))), m.root)
@@ -50,6 +51,7 @@ export const check = Command.make(
       for (const m of u.members) {
         const others = [...plugins].filter(([r]) => r !== m.root)
         const problems = yield* inCollection(m)(checkCollection({
+          union: u,
           plugins: new Set(others.flatMap(([, ps]) => ps)),
           used: new Set([...used].filter(([r]) => r !== m.root).flatMap(([, ps]) => ps))
         }))

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
-import { write } from "./support/fixtures.ts"
+import { verifiedHarnesses, write } from "./support/fixtures.ts"
 import { approved, serverInput, storeFixture, tbx, tmpDir } from "./support/helpers.ts"
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@localhost", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@localhost", GIT_CONFIG_NOSYSTEM: "1" }
@@ -193,6 +193,7 @@ test("from a collection: use builds what the cache lacks; the receipt names the 
 test("report: missing names get advice and a log entry; friction goes to tbx's state, not the collection", () => {
   const s = store()
   const m = machine("tbx-install-report-")
+  verifiedHarnesses(m.env.XDG_STATE_HOME)
   ok(tbx(["use", "design", "--project", m.project, "--store", s], m.env), "use")
   const r = ok(tbx(["report", "--harness", "codex", "--missing", "circle,mcp__shapes_geometry__x,nope", "--project", m.project, "--store", s], m.env), "report")
   assert.match(r, /^Recorded: codex( in t3)? is missing circle, mcp__shapes_geometry__x, nope\.\n- skill circle \(plugin shapes\): it lives in \.agents\/skills\/shapes\/ and \.claude\/skills\/shapes\/\..*\n- MCP server mcp__shapes_geometry__x: usual causes are folder trust, an outdated install\.\n- nope: not something this toolbox provides\.\nNext: run `tbx sync`/)

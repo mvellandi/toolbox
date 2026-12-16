@@ -26,13 +26,21 @@ export const Id = Schema.String.pipe(Schema.check(Schema.isPattern(ID_RE, { mess
 export const SafePath = Schema.String.pipe(Schema.check(Schema.isPattern(SAFE_PATH_RE, { message: "a relative path inside the folder (no .., no leading /)" })))
 
 /** `toolboxes/<name>.json`: a toolbox, a named list of plugins. */
+const ToolboxPlugin = Schema.Union([
+  Id,
+  Schema.Struct({ plugin: Id, only: Schema.Array(SafePath) })
+])
+export type ToolboxPlugin = typeof ToolboxPlugin.Type
+
 export const ToolboxDefinition = Schema.Struct({
   $schema: SchemaRef,
   name: Schema.String.annotate({ description: "The toolbox's name, as projects pin it: the file name without .json" }),
   description: Schema.optionalKey(Schema.String).annotate({ description: "What kind of work it is for" }),
-  plugins: Schema.Array(Id).annotate({ description: "Plugins of the collection (plugins/<name>/)" })
+  plugins: Schema.Array(ToolboxPlugin).annotate({ description: "Whole plugin names or fixed subsets of recipe skill destinations" })
 })
 export type ToolboxDefinition = typeof ToolboxDefinition.Type
+export const toolboxPluginName = (entry: ToolboxPlugin) => typeof entry === "string" ? entry : entry.plugin
+export const hasSubsets = (definition: ToolboxDefinition) => definition.plugins.some((entry) => typeof entry !== "string")
 
 /** `plugins/<name>/plugin.json` (Agent Plugins 1.0). */
 export const PluginManifest = Schema.Struct({

@@ -10,14 +10,17 @@ import { inspect } from "../packages/inspect.ts"
 import type { Problem } from "../packages/problem.ts"
 import { error, fromSchemaError, under, warning } from "../packages/problem.ts"
 import { Recipe } from "../store/recipe.ts"
-import { accessOf, ServerDefinition, ToolboxDefinition } from "../store/schema.ts"
+import { accessOf, hasSubsets, ServerDefinition, ToolboxDefinition, toolboxPluginName } from "../store/schema.ts"
 import { COLLECTION_FILE, CollectionFile, collectionRoot, Store } from "../store/store.ts"
+import type { StoreApi } from "../store/store.ts"
 import { unavailableParts } from "./availability.ts"
 import { buildPlugins, cacheBuilds } from "./build.ts"
 import type { Catalog, CatalogOverlap, CatalogRecord } from "../store/catalog-schema.ts"
 import { CatalogCategories, CatalogEntry, CatalogOverlap as OverlapSchema, CatalogUpstream, SERVER_PART, sourcesOf } from "../store/catalog-schema.ts"
 import { authorizeImport, inScope, partsOf, refusalLines, serverInput } from "./gate.ts"
 import { descriptionChars } from "./contents.ts"
+import { describeGap } from "./selection.ts"
+import { prepareSelection, resolveDefinitions } from "./selection-build.ts"
 
 /** Above this, a toolbox is too big to combine with another in one project (docs/sources.md, rule 4). */
 export const TOOLBOX_DESCRIPTION_TARGET = 7000
@@ -27,7 +30,7 @@ export const TOOLBOX_DESCRIPTION_TARGET = 7000
  * plugins their toolboxes use: a toolbox may name a plugin of another collection, and a plugin
  * used only there is not "in no toolbox".
  */
-export const checkCollection = Effect.fn("checkCollection")(function*(others?: { readonly plugins: ReadonlySet<string>; readonly used: ReadonlySet<string> }) {
+export const checkCollection = Effect.fn("checkCollection")(function*(others?: { readonly union: StoreApi; readonly plugins: ReadonlySet<string>; readonly used: ReadonlySet<string> }) {
   const store = yield* Store
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -70,18 +73,21 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
   }
 
   const pluginNames = yield* store.pluginNames
-  const toolboxes: Array<{ name: string; plugins: ReadonlyArray<string> }> = []
+  const toolboxes: Array<ToolboxDefinition> = []
   for (const f of yield* jsonFiles("toolboxes")) {
     const rel = `toolboxes/${f}`
     const t = yield* decodeFile(rel, ToolboxDefinition)
     if (Option.isNone(t)) continue
     if (t.value.name !== f.slice(0, -5)) problems.push(error(rel, `name ${t.value.name} differs from the file name; projects pin the file name`))
-    for (const p of t.value.plugins) if (!pluginNames.includes(p) && !others?.plugins.has(p)) problems.push(error(rel, `unknown plugin ${p}${others ? " (in no listed collection)" : ""}`))
-    const dup = t.value.plugins.filter((p, i) => t.value.plugins.indexOf(p) !== i)
-    if (dup.length) problems.push(warning(rel, `plugin listed twice: ${[...new Set(dup)].join(", ")}`))
-    toolboxes.push({ name: f.slice(0, -5), plugins: t.value.plugins })
+    if (!hasSubsets(t.value)) {
+      const names = t.value.plugins.map(toolboxPluginName)
+      for (const p of names) if (!pluginNames.includes(p) && !others?.plugins.has(p)) problems.push(error(rel, `unknown plugin ${p}${others ? " (in no listed collection)" : ""}`))
+      const dup = names.filter((p, i) => names.indexOf(p) !== i)
+      if (dup.length) problems.push(warning(rel, `plugin listed twice: ${[...new Set(dup)].join(", ")}`))
+    }
+    toolboxes.push({ ...t.value, name: f.slice(0, -5) })
   }
-  const used = new Set([...toolboxes.flatMap((t) => t.plugins), ...(others?.used ?? [])])
+  const used = new Set([...toolboxes.flatMap((t) => t.plugins.map(toolboxPluginName)), ...(others?.used ?? [])])
   for (const p of pluginNames) if (!used.has(p)) problems.push(warning(`plugins/${p}`, "in no toolbox (`tbx add-plugin <toolbox> <plugin>`, or drop it)"))
 
   // Recipes: their sources exist and their parts do not collide. Authored plugins: the package check on disk.
@@ -135,13 +141,30 @@ export const checkCollection = Effect.fn("checkCollection")(function*(others?: {
   const built = new Set(builds.filter((b) => b.folder).map((b) => b.plugin))
   const ready = (p: string) => built.has(p) || !withRecipe.has(p)
   for (const t of toolboxes) {
-    const plugins = t.plugins.filter((p) => pluginNames.includes(p))
-    if (!plugins.every(ready)) continue
-    const chars = yield* descriptionChars(plugins).pipe(Effect.orElseSucceed(() => 0))
-    if (chars > TOOLBOX_DESCRIPTION_TARGET) problems.push(warning(`toolboxes/${t.name}.json`, `skill descriptions: ${chars} characters, above ${TOOLBOX_DESCRIPTION_TARGET}: too big to combine with another toolbox`))
+    const file = `toolboxes/${t.name}.json`
+    const fixed = hasSubsets(t)
+    const reader = fixed ? others?.union ?? store : store
+    const prepared = fixed ? yield* Effect.gen(function*() {
+      const resolution = yield* resolveDefinitions([t])
+      problems.push(...resolution.problems)
+      if (resolution.problems.length) return undefined
+      const found = yield* prepareSelection(resolution, { fetch: false, selective: true })
+      problems.push(...found.blocked.map((why) => (/offline|not in the cache/.test(why) ? warning : error)(file, why)))
+      problems.push(...found.gaps.filter((g) => g.cause === "excluded").map((g) => error(file, describeGap(g))))
+      return found
+    }).pipe(Effect.provideService(Store, reader), Effect.catch((e) => Effect.sync(() => {
+      problems.push(error(file, e.message))
+      return undefined
+    }))) : undefined
+    if (fixed && !prepared) continue
+    const plugins = prepared ? [...prepared.dirs.keys()] : t.plugins.map(toolboxPluginName).filter((p) => pluginNames.includes(p))
+    if (!fixed && !plugins.every(ready)) continue
+    const leave = prepared?.projection.leave
+    const chars = yield* descriptionChars(plugins, leave).pipe(Effect.provideService(Store, reader), Effect.option)
+    if (Option.isSome(chars) && chars.value > TOOLBOX_DESCRIPTION_TARGET) problems.push(warning(file, `skill descriptions: ${chars.value} characters, above ${TOOLBOX_DESCRIPTION_TARGET}: too big to combine with another toolbox`))
     const owner = new Map<string, string>()
     for (const p of plugins) {
-      const plugin = yield* store.plugin(p).pipe(Effect.orElseSucceed(() => Option.none()))
+      const plugin = yield* reader.plugin(p, leave?.get(p)).pipe(Effect.orElseSucceed(() => Option.none()))
       for (const k of Option.isSome(plugin) ? plugin.value.skills : []) {
         const other = owner.get(k.name)
         if (other) problems.push(warning(`toolboxes/${t.name}.json`, `skill ${k.name} is in ${other} and ${p}: agents see two skills of one name`))

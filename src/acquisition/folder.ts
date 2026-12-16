@@ -3,7 +3,7 @@
 // vendor snapshot repositories (which have every object).
 import { createHash } from "node:crypto"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { fetchObjects, Git } from "./git.ts"
+import { fetchObjects, Git, gitReason, objectExists } from "./git.ts"
 
 export type Mode = "file" | "exec" | "link"
 
@@ -73,15 +73,20 @@ export const readFolder = Effect.fnUntraced(function*(repo: string, commit: stri
   const ids = [...new Set(items.map((i) => i.id))]
   const input = new TextEncoder().encode(ids.join("\n") + "\n")
   const check = yield* git.exec(repo, ["cat-file", "--batch-check"], { stdin: input })
-  const missing = text.decode(check.stdout).split("\n").filter((l) => l.endsWith(" missing")).map((l) => l.split(" ")[0]!)
+  // Some Git versions abort the batch when lazy fetching is disabled and a blob is absent.
+  const missing = check.exitCode === 0
+    ? text.decode(check.stdout).split("\n").filter((l) => l.endsWith(" missing")).map((l) => l.split(" ")[0]!)
+    : yield* Effect.filter(ids, (id) => objectExists(repo, id).pipe(Effect.map((exists) => !exists)))
   if (missing.length) {
     if (!options.fetch) return yield* fail(`${missing.length} files are not in the cache (offline)`)
     yield* fetchObjects(repo, missing).pipe(Effect.mapError((e) => fail(`cannot download its files: ${e.reason}`)))
   }
 
   const batch = yield* git.exec(repo, ["cat-file", "--batch"], { stdin: input })
+  if (batch.exitCode !== 0) return yield* fail(gitReason(batch.stderr, batch.exitCode))
   const { objects, missing: still } = parseBatch(batch.stdout)
-  if (still) return yield* fail(`object ${still} is missing from the cache`)
+  const unread = still ?? ids.find((id) => !objects.has(id))
+  if (unread) return yield* fail(`object ${unread} is missing from the cache`)
   const folder = items.map((i) => ({ path: i.path, mode: i.mode, data: objects.get(i.id)! })).sort(byPath)
   return { tree: tree.stdout.trim(), folder: folder as Folder }
 })

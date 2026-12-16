@@ -12,7 +12,7 @@ import { collectionName } from "./names.ts"
 import type { PluginRecipe, Recipe } from "./recipe.ts"
 import { buildKey, placements, Recipe as RecipeSchema, recipeAdapt, recipeUpstream, withoutParts } from "./recipe.ts"
 import type { Adapt, ServerDefinition, Source, ToolboxDefinition, Upstream } from "./schema.ts"
-import { PluginManifest, PluginMcp, ServerDefinition as ServerSchema, ToolboxDefinition as ToolboxSchema } from "./schema.ts"
+import { hasSubsets, PluginManifest, PluginMcp, ServerDefinition as ServerSchema, ToolboxDefinition as ToolboxSchema } from "./schema.ts"
 
 export interface StoreSkill {
   readonly name: string
@@ -41,6 +41,7 @@ export const CollectionFile = Schema.Struct({
   format: Schema.Unknown,
   id: Schema.String,
   name: Schema.String,
+  visibility: Schema.optionalKey(Schema.Literals(["public", "private"])),
   from: Schema.optionalKey(CollectionOrigin)
 })
 
@@ -186,7 +187,13 @@ function makeStore(root: string, fs: FileSystem.FileSystem, path: Path.Path, bui
   const hasToolbox = (name: string) => /^[a-z0-9][a-z0-9.-]*$/.test(name) ? exists(defFile(name)) : Effect.succeed(false)
   const toolbox = Effect.fnUntraced(function*(name: string) {
     if (!(yield* hasToolbox(name))) return yield* new UnknownToolbox({ name })
-    return yield* readJson(ToolboxSchema, defFile(name))
+    const file = defFile(name)
+    const text = yield* readText(file)
+    const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolboxSchema))
+    const definition = yield* decode(text).pipe(Effect.mapError(invalid(file)))
+    return hasSubsets(definition)
+      ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(ToolboxSchema), STRICT)(text).pipe(Effect.mapError(invalid(file)))
+      : definition
   })
 
   const pluginNames = listDir(path.join(root, "plugins")).pipe(

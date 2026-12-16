@@ -29,8 +29,11 @@ export const pluginAccess = (recipe: Option.Option<Recipe>, sources: Readonly<Re
   return (["public", "premium", "private"] as const).filter((a) => set.has(a))
 }
 
-/** The parts of these plugins' recipes that this user cannot install, offline. */
-export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<string>, known?: Readonly<Record<string, Source>>) {
+/**
+ * The parts of these plugins' recipes that this user cannot install, offline. With `wanted`, only
+ * the parts it accepts are checked: a part a toolbox leaves out on purpose never asks for a token.
+ */
+export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<string>, known?: Readonly<Record<string, Source>>, wanted?: (plugin: string, to: string) => boolean) {
   const store = yield* Store
   const secrets = yield* Secrets
   const fs = yield* FileSystem.FileSystem
@@ -47,11 +50,12 @@ export const unavailableParts = Effect.fnUntraced(function*(plugins: Iterable<st
     tokens.set(id, reason)
     return reason
   })
-  const wanted = new Set(plugins)
+  const named = new Set(plugins)
   const out: Array<LeftOut> = []
   for (const { plugin, recipe } of yield* store.recipes) {
-    if (!wanted.has(plugin)) continue
+    if (!named.has(plugin)) continue
     for (const part of recipe.parts) {
+      if (wanted && !wanted(plugin, part.to)) continue
       const src = sources[part.source]
       if (!src) continue
       const access = accessOf(src)

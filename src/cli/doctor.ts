@@ -7,12 +7,12 @@ import { Config, Console, Effect, Option } from "effect"
 import { Command } from "effect/cli"
 import { stateDir } from "../acquisition/approvals.ts"
 import { describe } from "../curation/build.ts"
-import { descriptionChars } from "../curation/contents.ts"
+import { frontmatter } from "../store/frontmatter.ts"
 import { detectHarnesses, versionChecks } from "../harness/detect.ts"
 import { inspectJournal, wouldChange } from "../installation/journal.ts"
 import { toolboxList } from "../installation/pin.ts"
 import type { Environment } from "../installation/plan.ts"
-import { childRepos, gitCommonDir, kimiTrustFile, mainCheckout, plan, runningAgents } from "../installation/plan.ts"
+import { childRepos, gitCommonDir, kimiTrustFile, mainCheckout, plan, resolveInstallSelection, runningAgents, selectedInstall } from "../installation/plan.ts"
 import { readProjectFiles } from "../installation/project-files.ts"
 import { emptyHarness } from "../installation/receipt.ts"
 import type { Receipt } from "../installation/receipt.ts"
@@ -54,8 +54,11 @@ export const doctor = Command.make(
     if (pin) {
       const env: Environment = { home, kimiHome, script: fs.realpathSync(process.argv[1] ?? "tbx"), node: process.execPath }
       const receipt = current ?? { format: 1, installedAt: "", toolboxes: [], plugins: [], servers: {}, owned: { paths: [], createdFiles: [], createdDirs: [], mcp: { plugins: emptyHarness, project: emptyHarness } }, skipped: [] }
-      const p = yield* plan(projectDir, { toolboxes: toolboxList(pin), servers: pin.mcp ?? [], pin }, {
-        env, current: receipt, agentsMd: true, trust: true, force: true
+      const want = { toolboxes: toolboxList(pin), servers: pin.mcp ?? [], pin }
+      const p = yield* Effect.gen(function*() {
+        const selection = yield* resolveInstallSelection(want)
+        const prepared = selection.fixed ? yield* selectedInstall(selection, { fetch: false, build: false }) : {}
+        return yield* plan(projectDir, want, { env, current: receipt, agentsMd: true, trust: true, force: true, selection, ...prepared })
       }).pipe(Effect.map((x) => ({ ok: true as const, ...x })), Effect.catch((e) => Effect.succeed({ ok: false as const, reason: describe(e) })))
       if (!p.ok) warn(`cannot plan a sync: ${p.reason}`)
       else {
@@ -67,8 +70,15 @@ export const doctor = Command.make(
       }
     }
     if (current?.plugins.length) {
-      const chars = yield* descriptionChars(current.plugins.map((x) => x.name)).pipe(Effect.orElseSucceed(() => 0))
-      if (chars > DESCRIPTION_BUDGET_WARN) warn(`skill descriptions of this toolbox: ${chars} characters. Claude Code shows descriptions only within a shared budget (about 16,000 characters with user and account skills); skills past it show only their name. Shorten descriptions in the plugins' recipes.`)
+      const lengths = current.plugins.flatMap((p) => p.skills.map((skill) => {
+        try {
+          const fm = frontmatter(fs.readFileSync(path.join(projectDir, ".agents/plugins", p.name, "skills", skill, "SKILL.md"), "utf8"))
+          return fm["disable-model-invocation"] === "true" ? 0 : (fm.description ?? "").length
+        } catch { return undefined }
+      }))
+      const chars = lengths.reduce<number>((total, size) => total + (size ?? 0), 0)
+      if (lengths.includes(undefined)) warn("skill descriptions: unknown (installed files are missing or unreadable)")
+      else if (chars > DESCRIPTION_BUDGET_WARN) warn(`skill descriptions of this toolbox: ${chars} characters. Claude Code shows descriptions only within a shared budget (about 16,000 characters with user and account skills); skills past it show only their name. Shorten descriptions in the plugins' recipes.`)
       else ok(`skill descriptions: ${chars} characters (warning above ${DESCRIPTION_BUDGET_WARN})`)
     }
 

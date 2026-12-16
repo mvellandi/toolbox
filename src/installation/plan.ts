@@ -14,13 +14,17 @@ import type { Entry, Folder } from "../acquisition/folder.ts"
 import { digest } from "../acquisition/folder.ts"
 import { toolboxContents } from "../curation/contents.ts"
 import { authorizeImport, refusalLines, serverInput } from "../curation/gate.ts"
+import { prepareSelection, resolveDefinitions } from "../curation/selection-build.ts"
+import { describeGap, skillsInRecipeOrder } from "../curation/selection.ts"
 import type { Catalog } from "../store/catalog-schema.ts"
 import { SERVER_PART } from "../store/catalog-schema.ts"
+import { hasSubsets, toolboxPluginName } from "../store/schema.ts"
 import type { Concrete, Declared, Owner } from "../harness/mcp.ts"
 import { claudeEntry, codexEntry, concreteServer, ENV_REF, kimiDisabled, kimiEntry, serverProblem, setTomlBlock, TOML_MARKERS } from "../harness/mcp.ts"
 import { NAME_RE } from "../packages/formats.ts"
 import { inspect } from "../packages/inspect.ts"
 import { errors as problemErrors, render } from "../packages/problem.ts"
+import { canonical } from "../store/canonical.ts"
 import { serverId, Store } from "../store/store.ts"
 import type { ItemKind, StoreApi } from "../store/store.ts"
 import type { Op } from "./journal.ts"
@@ -325,17 +329,12 @@ export interface Plan {
   readonly review: ReadonlyArray<{ readonly server: string; readonly summary: string }>
 }
 
-export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: PlanOptions) {
+/** Check the pin's names and selections before looking up or building any install contents. */
+export const resolveInstallSelection = Effect.fnUntraced(function*(want: Pick<Want, "toolboxes" | "servers">) {
   const store = yield* Store
-  const warnings: Array<string> = []
-  const fail = (e: PlanRefused) => Effect.fail(e)
-  const at = (rel: string) => path.join(project, rel)
-  const owned = o.current.owned
-
-  // Plugins: the union of the toolboxes' plugins, each once, in order.
-  for (const t of want.toolboxes) if (!(yield* store.hasToolbox(t))) return yield* fail(refuse(`unknown toolbox: ${t} (see \`tbx list\`)`))
-  const names: Array<string> = []
-  for (const t of want.toolboxes) for (const p of (yield* store.toolbox(t)).plugins) if (!names.includes(p)) names.push(p)
+  for (const t of want.toolboxes) if (!(yield* store.hasToolbox(t))) return yield* refuse(`unknown toolbox: ${t} (see \`tbx list\`)`)
+  const defs = yield* Effect.forEach(want.toolboxes, (t) => store.toolbox(t).pipe(Effect.map((d) => ({ ...d, name: t }))))
+  const names = [...new Set(defs.flatMap((d) => d.plugins.map(toolboxPluginName)))]
   // With several collections, a name in two of them is not picked silently: an update upstream
   // could otherwise switch what a project gets.
   if (store.members.length > 1) {
@@ -351,11 +350,44 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
         if (o.length > 1) ambiguous.push(`${kind} ${n}: ${o.join(" and ")}`)
       }
     }
-    if (ambiguous.length) return yield* fail(refuse(`these names are in more than one listed collection, so tbx will not choose:\n  ${ambiguous.join("\n  ")}\nRename one of each (\`tbx check\` lists them); nothing was changed.`))
+    if (ambiguous.length) return yield* refuse(`these names are in more than one listed collection, so tbx will not choose:\n  ${ambiguous.join("\n  ")}\nRename one of each (\`tbx check\` lists them); nothing was changed.`)
   }
+  const fixed = defs.some(hasSubsets)
+  if (!fixed) for (const n of names) {
+    if (Option.isNone(yield* store.memberOf("plugin", n))) return yield* refuse(`plugin ${n} is not in the collection`)
+  }
+  const resolution = yield* resolveDefinitions(defs)
+  if (resolution.problems.length) return yield* refuse(resolution.problems.map(render).join("\n"))
+  return { defs, resolution, fixed }
+})
+
+type InstallSelection = Effect.Success<ReturnType<typeof resolveInstallSelection>>
+
+export const selectedInstall = Effect.fnUntraced(function*(selection: InstallSelection, options: { readonly fetch: boolean; readonly build?: false }) {
+  const found = yield* prepareSelection(selection.resolution, { ...options, selective: true })
+  const blockers = [...found.blocked, ...found.gaps.filter((g) => g.cause === "excluded").map(describeGap)]
+  if (blockers.length) return yield* refuse(blockers.join("\n"))
+  if (found.unbuilt.length) return yield* refuse(`not built for this selection: ${found.unbuilt.join(", ")}; run \`tbx sync\``)
+  const notInstalled = [...found.skip].flatMap((plugin) => {
+    const dependencies = found.gaps.filter((g) => g.from === plugin).map(describeGap)
+    return dependencies.length ? [{ plugin, reason: dependencies.join("; ") }] : []
+  })
+  return { ...found, leave: found.projection.leave, leftOut: found.projection.left, notInstalled }
+})
+
+export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: PlanOptions & {
+  readonly selection: InstallSelection
+}) {
+  const store = yield* Store
+  const warnings: Array<string> = []
+  const fail = (e: PlanRefused) => Effect.fail(e)
+  const at = (rel: string) => path.join(project, rel)
+  const owned = o.current.owned
+
+  const { fixed, resolution } = o.selection
   const plugins: Array<LoadedPlugin> = []
   const holders = new Map<string, StoreApi>()
-  for (const n of names) {
+  for (const { plugin: n, parts } of resolution.plugins) {
     if (o.skip?.has(n)) continue
     const holder = yield* store.memberOf("plugin", n)
     if (Option.isNone(holder)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
@@ -364,7 +396,8 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     if (Option.isNone(dir)) return yield* fail(refuse(`plugin ${n} is not in the collection`))
     const p = loadPlugin(n, dir.value, warnings)
     if (p instanceof PlanRefused) return yield* fail(p)
-    plugins.push({ ...p, build: dir.value !== path.join(holder.value.root, "plugins", n) ? path.basename(dir.value) : undefined })
+    plugins.push({ ...p, skills: fixed ? skillsInRecipeOrder(p.skills, parts, (name) => name) : p.skills,
+      build: dir.value !== path.join(holder.value.root, "plugins", n) ? path.basename(dir.value) : undefined })
   }
   // MCP servers of a collection that is someone else's (imported or followed) run only as the user
   // approved them (server-review.ts); approvals are kept per collection.
@@ -548,7 +581,8 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
   const recorded = installed || Boolean(o.leftOut?.length || o.notInstalled?.length || review.length)
   const textOps: Array<Op> = []
   if (installed) {
-    const contents = yield* toolboxContents(want.toolboxes, names.filter((n) => !o.skip?.has(n)), want.servers, o.leave)
+    const contents = yield* toolboxContents(want.toolboxes, plugins.map((p) => p.name), want.servers,
+      { leave: o.leave, selection: fixed ? resolution : undefined })
     textOps.push({ kind: "put", path: at(MANIFEST), content: { kind: "file", data: enc.encode(manifestText(contents)) }, label: MANIFEST })
   } else textOps.push({ kind: "put", path: at(MANIFEST), content: { kind: "absent" }, label: MANIFEST })
   if (o.agentsMd) {
@@ -626,10 +660,6 @@ export const plan = Effect.fn("plan")(function*(project: string, want: Want, o: 
     ...(recorded && review.length && { needsReview: review })
   }
   const ops: Array<Op> = [...removals, ...trees, ...dataOps, ...mcpOps, ...textOps, ...gitOps, ...trust]
-  const canonical = (v: unknown): string =>
-    Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
-    : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
-    : JSON.stringify(v)
   const sameReceipt = canonical({ ...o.current, installedAt: "" }) === canonical({ ...receiptBase, installedAt: "" })
   const changed = ops.some(wouldChange) || !sameReceipt || rmdirOps.length > 0 && !installed
   if (!changed) return { ops: [], receipt: o.current, changed: false, warnings, skipped, pending, review } satisfies Plan

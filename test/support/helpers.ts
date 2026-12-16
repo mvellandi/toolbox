@@ -19,8 +19,8 @@ const TEST_HOME = tmpDir("tbx-home-")
 const BASE_ENV: Record<string, string | undefined> = { ...process.env, HOME: TEST_HOME }
 for (const k of ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "TOOLBOX_COLLECTION", "KIMI_CODE_HOME"]) delete BASE_ENV[k]
 
-export const tbx = (args: Array<string>, env: Record<string, string> = {}): Result => {
-  const r = spawnSync(process.execPath, [TBX, ...args], { encoding: "utf8", env: { ...BASE_ENV, ...env } })
+export const tbx = (args: Array<string>, env: Record<string, string> = {}, executable = TBX): Result => {
+  const r = spawnSync(process.execPath, [executable, ...args], { encoding: "utf8", env: { ...BASE_ENV, ...env } })
   return { status: r.status, stdout: r.stdout, stderr: r.stderr }
 }
 

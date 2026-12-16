@@ -8,13 +8,9 @@
 import { createHash } from "node:crypto"
 import { Effect, FileSystem, Option, Path, Schema } from "effect"
 import { stateDir } from "../acquisition/approvals.ts"
+import { canonical } from "../store/canonical.ts"
 
 const File = Schema.Struct({ approvals: Schema.Record(Schema.String, Schema.String) })
-
-const canonical = (v: unknown): string =>
-  Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
-  : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`
-  : JSON.stringify(v) ?? "null"
 
 /** The fingerprint of a server definition, as approved. */
 export const serverDigest = (definition: unknown) => createHash("sha256").update(canonical(definition)).digest("hex").slice(0, 32)

@@ -5,20 +5,27 @@ import { Argument, Command, Flag } from "effect/cli"
 import { Git } from "../acquisition/git.ts"
 import { Secrets } from "../acquisition/secrets.ts"
 import { checkCollection } from "../curation/check.ts"
-import { adaptPlugin, createToolbox, dropSkills, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
+import { adaptPlugin, createToolbox, dropSkills, EditRefused, editToolbox, importParts, moveSkills } from "../curation/edit.ts"
 import { copyCollection, defaultInto, ImportRefused, listFiles, probe, sourceIdFor } from "../curation/import-url.ts"
 import { sourceListing } from "../curation/listing.ts"
+import { affectedSelections } from "../curation/selection-edits.ts"
 import { collectionName, collectionNames } from "../store/names.ts"
+import { toolboxPluginName } from "../store/schema.ts"
 import { applyWrites } from "../curation/settle.ts"
-import type { Write } from "../curation/settle.ts"
 import { Store } from "../store/store.ts"
 import { collectionFor, inCollection, inFlag, json, loadCollection, store, targetCollection, withCollection } from "./shared.ts"
 
 const offline = Flag.Boolean("offline").pipe(Flag.withDescription("Use only the source cache; download nothing"), Flag.withDefault(false))
 const description = Flag.String("description").pipe(Flag.withDescription("Description of a plugin this creates"), Flag.optional)
 
-const write = Effect.fnUntraced(function*(writes: ReadonlyArray<Write>) {
-  yield* applyWrites((yield* Store).root, writes)
+const writeRecipes = Effect.fnUntraced(function*(
+  collections: Store["Service"], member: Store["Service"],
+  staged: Pick<Effect.Success<ReturnType<typeof importParts>>, "writes" | "folders">,
+  move?: { readonly from: string; readonly into: string }
+) {
+  const problems = yield* affectedSelections(collections, member, staged.writes, staged.folders, move)
+  if (problems.length) return yield* new EditRefused({ reason: `nothing changed: these selections would be affected\n  ${problems.join("\n  ")}` })
+  yield* applyWrites(member.root, staged.writes)
 })
 
 const syncHint = (plugin: string, users: ReadonlyArray<string>) =>
@@ -27,11 +34,11 @@ const syncHint = (plugin: string, users: ReadonlyArray<string>) =>
     : `No toolbox uses ${plugin} yet: \`tbx create <name> --plugins ${plugin}\` or \`tbx add-plugin <toolbox> ${plugin}\`.`
 
 /** Imports paths of a known source into a plugin, and prints what happened. */
-const importInto = Effect.fnUntraced(function*(a: { source: string; paths: ReadonlyArray<string>; into: string; as: Option.Option<string>; description: Option.Option<string>; fetch: boolean; asJson: boolean }) {
+const importInto = Effect.fnUntraced(function*(collections: Store["Service"], a: { source: string; paths: ReadonlyArray<string>; into: string; as: Option.Option<string>; description: Option.Option<string>; fetch: boolean; asJson: boolean }) {
   const r = yield* importParts({ source: a.source, paths: a.paths, into: a.into, as: a.as, description: a.description, fetch: a.fetch })
-  yield* write(r.writes)
+  yield* writeRecipes(collections, yield* Store, r)
   if (a.asJson) {
-    const { writes, ...rest } = r
+    const { writes, folders: _, ...rest } = r
     yield* Console.log(JSON.stringify({ plugin: a.into, source: a.source, ...rest, written: writes.map((w) => w.path) }, null, 2))
     return
   }
@@ -80,7 +87,7 @@ export const importCommand = Command.make(
     if (!isUrl && Option.isSome(found.store) && (yield* found.store.value.sources)[target]) {
       const plugin = Option.getOrElse(into, () => target)
       const m = yield* holderOf(found.store.value, target, plugin)
-      return yield* inStore(m, importInto({ source: target, paths, into: plugin, as, description, fetch, asJson }))
+      return yield* inStore(m, importInto(found.store.value, { source: target, paths, into: plugin, as, description, fetch, asJson }))
     }
     let url = target, fromConfig = false
     if (!isUrl) {
@@ -144,7 +151,7 @@ export const importCommand = Command.make(
     const u = found.store.value
     const s = yield* holderOf(u, label.id, Option.getOrElse(into, () => defaultInto(label.id, paths, files)))
     const plugin = Option.getOrElse(into, () => defaultInto(label.id, paths, files))
-    yield* inStore(s, importInto({ source: label.id, paths, into: plugin, as, description, fetch, asJson }))
+    yield* inStore(s, importInto(u, { source: label.id, paths, into: plugin, as, description, fetch, asJson }))
   }, (effect) => effect.pipe(Effect.provide(Git.layer), Effect.provide(Secrets.layer)))
 ).pipe(Command.withDescription("Import approved parts of a cataloged source (by id or URL), or copy a whole collection by name or URL when you have none"))
 
@@ -154,7 +161,7 @@ export const adaptCommand = Command.make(
   Effect.fn("adapt")(function*({ plugin, offline }) {
     const m = yield* collectionFor("plugin", plugin)
     const r = yield* inCollection(m)(adaptPlugin(plugin, !offline))
-    yield* applyWrites(m.root, r.writes)
+    yield* writeRecipes(yield* Store, m, r)
     if (!r.parts.length) {
       yield* Console.log(`${plugin}: nothing to adjust.`)
       return
@@ -180,14 +187,17 @@ export const moveCommand = Command.make(
     const target = yield* (yield* Store).memberOf("plugin", into)
     if (Option.isSome(target) && target.value.root !== m.root) return yield* new ImportRefused({ reason: `${into} is in ${target.value.root}, ${plugin} in ${m.root}: skills move only within one collection` })
     const r = yield* inCollection(m)(moveSkills(plugin, skills, into, description, !offline))
+    const u = yield* Store
+    const issues = yield* affectedSelections(u, m, r.writes, r.folders, { from: plugin, into })
     // An emptied plugin is removed, with its entries in this collection's toolboxes; another collection's toolbox would be left pointing at nothing.
     if (r.emptied) {
       const users: Array<string> = []
-      for (const other of (yield* Store).members.filter((x) => x.root !== m.root)) {
-        for (const t of yield* other.toolboxNames) if ((yield* other.toolbox(t)).plugins.includes(plugin)) users.push(`${t} (${other.root})`)
+      for (const other of u.members.filter((x) => x.root !== m.root)) {
+        for (const t of yield* other.toolboxNames) if ((yield* other.toolbox(t)).plugins.some((p) => toolboxPluginName(p) === plugin)) users.push(`${t} (${other.root})`)
       }
-      if (users.length) return yield* new ImportRefused({ reason: `moving every skill out removes ${plugin}, which toolboxes in another collection use: ${users.join(", ")}. Remove it from them first (\`tbx remove-plugin\`); nothing was changed.` })
+      if (users.length) issues.push(`moving every skill out removes ${plugin}, which toolboxes in another collection use: ${users.join(", ")}. Remove it from them first (\`tbx remove-plugin\`); nothing was changed.`)
     }
+    if (issues.length) return yield* new EditRefused({ reason: issues.join("\n") })
     yield* applyWrites(m.root, r.writes)
     yield* Console.log(`${into} ${r.created ? "0.1.0 (new)" : r.version(into)}: moved in ${skills.join(", ")}.`)
     yield* Console.log(r.emptied ? `${plugin} is empty and was removed.` : `${plugin} ${r.version(plugin)}: ${r.left} skills left.`)
@@ -202,7 +212,7 @@ export const dropCommand = Command.make(
   Effect.fn("drop")(function*({ plugin, skills, offline }) {
     const m = yield* collectionFor("plugin", plugin)
     const r = yield* inCollection(m)(dropSkills(plugin, skills, !offline))
-    yield* applyWrites(m.root, r.writes)
+    yield* writeRecipes(yield* Store, m, r)
     yield* Console.log(`${plugin} ${r.version}: removed ${skills.join(", ")}.`)
     if (r.relinked.length) yield* Console.log(`Links updated in: ${r.relinked.map((c) => `${c.plugin} ${c.version}`).join(", ")}`)
     if (r.mentions.length) yield* Console.log(`Still mentioned (links or names; they stay as they are):\n  ${r.mentions.join("\n  ")}`)

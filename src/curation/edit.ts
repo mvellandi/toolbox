@@ -18,7 +18,7 @@ import { collectionRoot, Store } from "../store/store.ts"
 import type { Write } from "./settle.ts"
 import { json, settle } from "./settle.ts"
 import { allowOf, authorizeImport, refusalLines } from "./gate.ts"
-import { withSchema } from "../store/schema.ts"
+import { hasSubsets, toolboxPluginName, withSchema } from "../store/schema.ts"
 
 export class EditRefused extends Schema.TaggedError<EditRefused>()("EditRefused", { reason: Schema.String }) {
   override get [CliError.userMessage]() {
@@ -81,7 +81,7 @@ const danglingLinks = (folder: Folder, known: ReadonlySet<string>) => {
 const toolboxesWith = Effect.fnUntraced(function*(plugin: string) {
   const store = yield* Store
   const out: Array<string> = []
-  for (const n of yield* store.toolboxNames) if ((yield* store.toolbox(n)).plugins.includes(plugin)) out.push(n)
+  for (const n of yield* store.toolboxNames) if ((yield* store.toolbox(n)).plugins.some((p) => toolboxPluginName(p) === plugin)) out.push(n)
   return out
 })
 
@@ -227,6 +227,7 @@ export const importParts = Effect.fnUntraced(function*(a: ImportArgs) {
     head,
     behind,
     relinked: settled.changed.filter((c) => c.plugin !== a.into),
+    folders: settled.folders,
     dangling,
     warnings,
     leftOut,
@@ -247,7 +248,7 @@ export const adaptPlugin = Effect.fnUntraced(function*(plugin: string, fetch: bo
   }
   const settled = yield* settle(all, { sources: yield* store.sources, touched: new Set([plugin]), bump: new Set(), relink: new Set(), fetch, collectionRoot: collectionRoot(store), catalog: yield* store.catalog })
   const c = settled.changed.find((x) => x.plugin === plugin)
-  return { parts: c?.parts ?? [], version: c?.version, users: yield* toolboxesWith(plugin), writes: c?.parts.length ? settled.writes : [] }
+  return { parts: c?.parts ?? [], version: c?.version, users: yield* toolboxesWith(plugin), writes: c?.parts.length ? settled.writes : [], folders: settled.folders }
 })
 
 // ---------- move ----------
@@ -306,15 +307,16 @@ export const moveSkills = Effect.fnUntraced(function*(from: string, skills: Read
   const toolboxLines: Array<string> = []
   for (const n of yield* store.toolboxNames) {
     const def = yield* store.toolbox(n)
-    if (!def.plugins.includes(from)) continue
+    // Explicit selections are checked against the prospective recipes, never rewritten here.
+    if (hasSubsets(def) || !def.plugins.includes(from)) continue
     let plugins = def.plugins.includes(into) ? [...def.plugins] : def.plugins.flatMap((p) => (p === from ? [from, into] : [p]))
     if (emptied) plugins = plugins.filter((p) => p !== from)
     writes.push({ path: `toolboxes/${n}.json`, data: json(withSchema("toolbox", { ...def, plugins })) })
-    toolboxLines.push(`toolbox ${def.name}: ${plugins.join(", ")}`)
+    toolboxLines.push(`toolbox ${def.name}: ${plugins.map(toolboxPluginName).join(", ")}`)
   }
   if (emptied) writes.push({ path: `plugins/${from}`, data: null })
   const version = (p: string) => settled.changed.find((c) => c.plugin === p)?.version
-  return { created, emptied, left: left.length, version, toolboxLines, writes, relinked: settled.changed.filter((c) => c.plugin !== from && c.plugin !== into) }
+  return { created, emptied, left: left.length, version, toolboxLines, writes, folders: settled.folders, relinked: settled.changed.filter((c) => c.plugin !== from && c.plugin !== into) }
 })
 
 // ---------- drop ----------
@@ -360,6 +362,7 @@ export const dropSkills = Effect.fnUntraced(function*(plugin: string, skills: Re
     mentions: [...mentions],
     relinked: settled.changed.filter((c) => c.plugin !== plugin),
     users: yield* toolboxesWith(plugin),
+    folders: settled.folders,
     writes: settled.writes
   }
 })
@@ -379,6 +382,7 @@ export const createToolbox = Effect.fnUntraced(function*(name: string, plugins: 
 export const editToolbox = Effect.fnUntraced(function*(name: string, plugin: string, add: boolean) {
   const store = yield* Store
   const def = yield* store.toolbox(name)
+  if (hasSubsets(def)) return yield* refuse(`toolbox ${name} has a fixed selection; tbx cannot write changes to it yet`)
   if (add) {
     if (!(yield* store.pluginNames).includes(plugin)) return yield* refuse(`unknown plugin: ${plugin}`)
     if (def.plugins.includes(plugin)) return yield* refuse(`${name} already contains ${plugin}`)

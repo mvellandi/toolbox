@@ -20,6 +20,8 @@ import { proposalProblem, reviewItem } from "../curation/review-packet.ts"
 import type { ReviewItem } from "../curation/review-packet.ts"
 import { Reviewer } from "../curation/reviewer.ts"
 import { applyWrites, json as jsonText, settle } from "../curation/settle.ts"
+import { affectedSelections } from "../curation/selection-edits.ts"
+import { toolboxPluginName } from "../store/schema.ts"
 import type { Write } from "../curation/settle.ts"
 import type { CatalogEntry } from "../store/catalog-schema.ts"
 import { SERVER_PART } from "../store/catalog-schema.ts"
@@ -129,7 +131,7 @@ interface UpgradeInput {
 }
 
 /** `tbx upgrade` in one collection. */
-const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview, diff, yes, noCommit }: UpgradeInput) {
+const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview, diff, yes, noCommit }: UpgradeInput, collections: Store["Service"]) {
     const s = yield* Store
     const git = yield* Git
     const fs = yield* FileSystem.FileSystem
@@ -452,6 +454,8 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
         collectionRoot: collectionRoot(s),
         catalog: withEntries(catalog, moved.values())
       })
+      const problems = yield* affectedSelections(collections, s, settled.writes, settled.folders)
+      if (problems.length) return yield* new EditRefused({ reason: `nothing changed: these selections would be affected\n  ${problems.join("\n  ")}` })
       writes.push(...settled.writes)
       for (const c of settled.changed) if (c.parts.length) report.push(`${c.plugin} is now ${c.version}.`)
     }
@@ -490,7 +494,7 @@ const upgradeIn = Effect.fnUntraced(function*({ names, reviewed, review, preview
     else yield* Console.log("\nNot committed (--no-commit): review with `git diff`, then commit.")
 
     const users: Array<string> = []
-    for (const t of yield* s.toolboxNames) if ((yield* s.toolbox(t)).plugins.some((p) => touched.has(p))) users.push(t)
+    for (const t of yield* s.toolboxNames) if ((yield* s.toolbox(t)).plugins.some((p) => touched.has(toolboxPluginName(p)))) users.push(t)
     const servers = apply.filter((i) => i.kind === "server").map((i) => (i as ServerRow).id)
     if (users.length || servers.length) {
       yield* Console.log(`Projects get this with \`tbx sync\` in each project that uses ${[...users.map((u) => `toolbox ${u}`), ...servers.map((x) => `server ${x}`)].join(", ")}.`)
@@ -519,7 +523,7 @@ export const upgrade = Command.make(
     const followedUrl = (m: typeof u) => Option.match(m.from, { onNone: () => m.root, onSome: (f) => f.url })
     if (u.members.length === 1) {
       if (u.followed) return yield* new EditRefused({ reason: `this collection is one you follow (${followedUrl(u)}): it changes upstream, and \`tbx update\` brings the changes` })
-      return yield* upgradeIn(input)
+      return yield* upgradeIn(input, u)
     }
     const holders = new Map<string, Array<string>>()
     for (const n of input.names) {
@@ -534,7 +538,7 @@ export const upgrade = Command.make(
       if (input.names.length && !here.length) continue
       const name = nodePath.basename(m.root)
       yield* Console.log(`\n== ${editable.filter((x) => nodePath.basename(x.root) === name).length === 1 ? name : m.root}`)
-      yield* inCollection(m)(upgradeIn({ ...input, names: here }))
+      yield* inCollection(m)(upgradeIn({ ...input, names: here }, u))
     }
   }, (effect, input) => withCollection(effect, input).pipe(Effect.provide(Reviewer.layer)))
 ).pipe(Command.withDescription("Apply upstream changes to the collection's recipes: what is ready, and what you or the reviewer reviewed; commits, never pushes"))
