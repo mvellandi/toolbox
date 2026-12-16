@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Compose · tbx</title><link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#184e44"/><path d="M7 11h18v13H7zM12 11V8h8v3M7 16h18M16 15v4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>tbx <span>/</span> <b>Compose</b></div>
+    <div class="status"><button id="brief" disabled>Copy draft prompt</button><i></i><span id="status" role="status">Connecting…</span></div>
+  </header>
+  <main>
+    <div class="heading">
+      <div><label for="name" class="eyebrow">Toolbox draft</label><input id="name" maxlength="80" aria-label="Draft name" disabled></div>
+      <div class="actions"><select id="start" aria-label="Start a new draft"><option value="">Start from…</option><option value="-">Empty toolbox</option></select><button id="undo" disabled>↶ &nbsp;Undo</button></div>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <div class="board">
+      <section class="library">
+        <h2>Skill library <small id="count"></small></h2>
+        <div class="filter"><input type="search" id="search" placeholder="Search skills, plugins or sources" aria-label="Search skills"><select id="filter" aria-label="Filter by plugin"><option value="">All plugins</option></select></div>
+        <div class="tabs"><button id="available" aria-pressed="true">In plugins</button><button id="discover" aria-pressed="false">Discover</button></div>
+        <div class="scroll" id="catalog"></div>
+      </section>
+      <section class="selection">
+        <h2>In this draft <small id="total"></small></h2>
+        <div id="last" aria-live="polite"></div>
+        <div class="scroll" id="selected"></div>
+      </section>
+      <aside><h2>Impact</h2><div id="focus"></div><div class="scroll" id="impact"></div></aside>
+    </div>
+    <footer><span id="scope">Draft only · Your collections and projects stay unchanged.</span><button id="develop">Copy development prompt</button><span id="version"></span></footer>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
