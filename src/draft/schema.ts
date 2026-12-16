@@ -14,6 +14,7 @@ const Reason = short(300)
 const Version = Schema.Literal(1)
 const Handles = Schema.Array(Handle)
 const ViewIds = Handles.check(Schema.isBetweenLength(1, 10))
+const Position = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))
 const Intent = Schema.Literals(["new", "copy", "edit"])
 export const Section = Schema.Literals(["selected", "baseline", "whole", "choices", "proposals", "dismissed", "history"])
 export type Section = typeof Section.Type
@@ -41,7 +42,7 @@ export const Request = Schema.Union([
     scope: Schema.optionalKey(Schema.Literals(["installed", "candidate"])), cursor: Schema.optionalKey(Token) }),
   Schema.Struct({ ...draft, op: Schema.Literal("inspect"), ids: ViewIds }),
   Schema.Struct({ ...keyed, op: Schema.Literal("point"), ids: ViewIds, view: Token,
-    at: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))) }),
+    at: Schema.optionalKey(Schema.Union([Position, Schema.Array(Position).check(Schema.isBetweenLength(1, 10))])) }),
   Schema.Struct({ ...withChanges, op: Schema.Literal("propose"), replace: Schema.optionalKey(Handle) }),
   Schema.Struct({ ...withChanges, op: Schema.Literal("edit") }),
   Schema.Struct({ ...mutation, op: Schema.Literal("edit"), reason: Reason, details: Schema.Struct({

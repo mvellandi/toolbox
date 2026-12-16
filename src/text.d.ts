@@ -3,3 +3,9 @@ declare module "*.md" {
   const text: string
   export default text
 }
+
+// Any file imported as text with a `?text` suffix (build.mjs): the draft view's assets.
+declare module "*?text" {
+  const text: string
+  export default text
+}

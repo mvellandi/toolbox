@@ -41,7 +41,7 @@ const draftSteps = [
   { action: { op: "close-clients" }, expect: {} },
   { action: { op: "resume", actor: "another agent" },
     expect: { goal, base: "design", target: "review", collection: collectionId, selected, exclusions,
-      protectedExclusions: { "shapes/square": squareReason }, dismissed: { [rhyme]: rhymeReason },
+      protectedExclusions: exclusions, dismissed: { [rhyme]: rhymeReason },
       focus: "shapes/circle", proposals: [], questions: [] } },
   { action: { op: "undo", actor: "human", subject: "accept remove voice" },
     expect: { selected: withVoice, exclusions: { "shapes/square": squareReason }, focus: "shapes/circle", dismissed: { [rhyme]: rhymeReason } } },

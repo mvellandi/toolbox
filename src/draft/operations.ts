@@ -78,10 +78,11 @@ function checkFocus(library: Library, state: SavedDraft, token: string | undefin
 
 function resolve(library: Library, state: SavedDraft, request: Edit): ReadonlyArray<ExplicitChange> {
   const focus = request.focus ? checkFocus(library, state, request.focus) : undefined
-  return request.changes.map((change) => {
-    if (change.id) return { ...change, id: change.id }
-    if (!focus || focus.ids.length !== 1) refuse("stale-focus")
-    return { op: change.op, id: focus.ids[0]! }
+  // A change without an id acts on everything the person pointed to ("remove 2 and 4").
+  return request.changes.flatMap((change) => {
+    if (change.id) return [{ ...change, id: change.id }]
+    if (!focus) refuse("stale-focus")
+    return focus.ids.map((id) => ({ op: change.op, id }))
   })
 }
 
@@ -130,7 +131,8 @@ function change(library: Library, state: SavedDraft, request: Exclude<Mutation, 
       const proposal = state.proposals.find(({ id }) => id === request.subject) ?? refuse("not-found")
       if (proposal.focus) checkFocus(library, state, proposal.focus)
       if (proposal.precondition !== facts(library, state, proposal.changes)) refuse("stale-proposal")
-      const content = editContent(library, state.content, proposal.changes, request.reason ?? proposal.reason, "agent")
+      // Accepting is the person's decision: it protects the choices as if they made them directly (release undoes that).
+      const content = editContent(library, state.content, proposal.changes, request.reason ?? proposal.reason, "human")
       return pushContent({ ...state, proposals: state.proposals.filter(({ id }) => id !== request.subject) }, content)
     }
     case "dismiss":
@@ -154,8 +156,9 @@ function mutate(library: Library, state: SavedDraft, request: Exclude<Mutation, 
   if (request.op === "point") {
     if (request.view !== viewToken(library, state, request.ids)) refuse("stale-view")
     if (new Set(request.ids).size !== request.ids.length || request.ids.some((id) => !library.skills.has(id))) refuse("invalid")
-    const id = request.at === undefined ? undefined : request.ids[request.at - 1] ?? refuse("invalid")
-    const ids = id ? [id] : request.ids
+    const positions = request.at === undefined ? undefined : typeof request.at === "number" ? [request.at] : request.at
+    if (positions && new Set(positions).size !== positions.length) refuse("invalid")
+    const ids = positions ? positions.map((at) => request.ids[at - 1] ?? refuse("invalid")) : request.ids
     const next = { ...state, focusGeneration: state.focusGeneration + 1 }
     const focus = { ids, token: focusToken(library, next, ids) }
     const value = { ...reply, focus }

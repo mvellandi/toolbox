@@ -1,6 +1,16 @@
 // Bundles the CLI into one file with no runtime npm dependencies: dist/tbx.mjs.
 import { build } from "esbuild"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
+
+// `import x from "./file.js?text"`: the file's contents as a string (the draft view's assets).
+const asText = {
+  name: "text-suffix",
+  setup(b) {
+    b.onResolve({ filter: /\?text$/ }, (args) => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -5)), namespace: "text" }))
+    b.onLoad({ filter: /.*/, namespace: "text" }, (args) => ({ contents: readFileSync(args.path, "utf8"), loader: "text" }))
+  }
+}
 
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
 const result = await build({
@@ -14,6 +24,7 @@ const result = await build({
   legalComments: "eof",
   metafile: true,
   loader: { ".md": "text" },
+  plugins: [asText],
   define: { TBX_VERSION: JSON.stringify(pkg.version) },
   banner: {
     js: [

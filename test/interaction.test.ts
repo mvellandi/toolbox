@@ -15,7 +15,7 @@ import { interactionServer } from "./workspace/interaction/server.ts"
 const fixtureState = (fixture: CurationFixture) => ({
   collection: snapshotTree(fixture.collection), project: snapshotTree(fixture.project),
   home: snapshotTree(fixture.env.HOME), cache: snapshotTree(fixture.env.XDG_CACHE_HOME),
-  state: Object.fromEntries(Object.entries(snapshotTree(fixture.env.XDG_STATE_HOME)).filter(([p]) => !/^toolbox(?:\/drafts(?:\/.*)?)?$/.test(p)))
+  state: Object.fromEntries(Object.entries(snapshotTree(fixture.env.XDG_STATE_HOME)).filter(([p]) => !/^toolbox(?:\/(?:drafts|draft-compare)(?:\/.*)?)?$/.test(p)))
 })
 
 function terminal(root: string) {
@@ -200,7 +200,7 @@ for (const mode of ["keyboard", "spoken-number relay"] as const) test(`two-clien
     assert.equal(resumed.selected.length, 2)
     assert.deepEqual(resumed.focus.ids, resumed.selected.slice(1))
     assert.deepEqual(resumed.choices.map(({ protected: choice, reason }) => [choice, reason]),
-      [[true, "Round examples are enough."], [false, "Voice coaching is outside the review goal."]])
+      [[true, "Round examples are enough."], [true, "Voice coaching is outside the review goal."]])
     assert.deepEqual(resumed.dismissed.map(({ reason }) => reason), ["Rhyming is outside the review goal."])
     assert.deepEqual(resumed.questions, [])
     assert.deepEqual(resumed.proposals, [])

@@ -108,8 +108,13 @@ export function resume(library: Library, state: SavedDraft, request: Extract<Req
   const missing = state.content.selected.some((id) => !library.skills.has(id))
   const followed = library.collections.find((collection) => collection.instance === state.instance)?.followed
   const unavailableTarget = state.intent !== "edit" && library.toolboxes.some((box) => box.name === state.content.target)
+  // Names for every skill the reply mentions, so a new session can talk about them without inspecting each.
+  const mentioned = JSON.stringify([selected.items, choices.items, proposals.items, dismissed.items]).match(/"[sc][a-f0-9]{24}"/g) ?? []
+  const names = Object.fromEntries([...new Set(mentioned)].map((quoted) => JSON.parse(quoted) as string)
+    .map((id) => [id, library.skills.get(id)?.name ?? "missing skill"]))
   return {
     goal: state.content.goal, intent: state.intent, base: state.base, target: state.content.target, collection: state.collection, instance: state.instance,
+    names,
     selected: selected.items, whole: state.content.whole.slice(0, PAGE_SIZE), baseline: data.baseline.slice(0, PAGE_SIZE),
     choices: choices.items, proposals: proposals.items, dismissed: dismissed.items,
     next: { selected: selected.next, choices: choices.next, proposals: proposals.next, dismissed: dismissed.next,

@@ -1,9 +1,27 @@
 const $ = (id) => document.getElementById(id)
-const [bearer, confirmBearer] = (location.hash.slice(1) || sessionStorage.getItem("trial-key") || "").split(".")
-if (location.hash) {
-  sessionStorage.setItem("trial-key", location.hash.slice(1))
+// A `#claim=` link is single use: it is exchanged once for this tab's credentials, so whoever
+// passed the link on (such as an agent opening it in a built-in browser) holds a spent code.
+async function credentials() {
+  const fragment = location.hash.slice(1)
   history.replaceState(null, "", location.pathname)
+  if (fragment.startsWith("claim=")) {
+    try {
+      const response = await fetch("/claim", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ v: 1, code: fragment.slice(6) }), signal: AbortSignal.timeout(10_000) })
+      const reply = await response.json()
+      if (typeof reply.human === "string" && typeof reply.confirm === "string") {
+        const key = reply.human + "." + reply.confirm
+        sessionStorage.setItem("draft-key", key)
+        return key
+      }
+    } catch { /* falls through to an earlier claim in this tab */ }
+  } else if (fragment) {
+    sessionStorage.setItem("draft-key", fragment)
+    return fragment
+  }
+  return sessionStorage.getItem("draft-key") ?? ""
 }
+const [bearer, confirmBearer] = (await credentials()).split(".")
 const el = (tag, text) => {
   const node = document.createElement(tag)
   node.textContent = text
@@ -17,7 +35,7 @@ const button = (label, key, action) => {
   return control
 }
 const messages = {
-  forbidden: "Open the human link printed when the trial started.",
+  forbidden: "This page has no access. Start `tbx draft --view` again and open its new link.",
   stale: "The draft changed. Check the current selection and try again.",
   "stale-view": "This numbered view expired. Open the current results and point again.",
   "stale-focus": "Focus moved. Point to the intended skill again.",
@@ -25,7 +43,7 @@ const messages = {
   unavailable: "This skill is available for comparison while review is pending.",
   protected: "A person already made a choice about this skill.",
   "no-change": "This choice is already recorded.",
-  connection: "The trial server is unavailable. Reopen its current human link."
+  connection: "The draft view stopped. Start `tbx draft --view` again and open its new link."
 }
 const status = (message) => { $("status").textContent = message }
 const tell = (reply) => status(messages[reply.error] ?? `Operation stopped (${reply.error}).`)
@@ -186,7 +204,7 @@ async function refreshView() {
     lastDrafts = stamp
     $("drafts").replaceChildren(...list.drafts.map((item) => button(`Open ${item.target ?? "untitled draft"} · ${item.draft.slice(-6)}`,
       `open-${item.draft}`, () => selectDraft(item.draft))))
-    if (!list.drafts.length) $("drafts").append(el("p", "Waiting for a draft from the terminal client."))
+    if (!list.drafts.length) $("drafts").append(el("p", "No drafts yet. Ask your agent to open one."))
     return
   }
   const reply = await call("watch", { draft })

@@ -1,6 +1,6 @@
 ---
 name: toolbox-curate
-description: Organize the user's tbx collections (sources, recipes, plugins and toolboxes) with the `tbx` command. Use when the user asks to add, move, split, rename, drop or review skills, plugins or toolboxes, or to bring a collection up to date with upstream.
+description: Organize the user's tbx collections (sources, recipes, plugins and toolboxes) with the `tbx` command. Use when the user asks to add, move, split, rename, drop or review skills, plugins or toolboxes, to build or trim a toolbox together with them in a draft, or to bring a collection up to date with upstream.
 ---
 
 # Curating tbx collections
@@ -50,6 +50,22 @@ Each command's details are in `tbx <command> --help`. Read it before a command y
 - **Plugins in no toolbox** are reported by `tbx list`: add each to a toolbox or drop it.
 - **Ask first** before dropping skills the user did not name, removing a source, or upgrading what needs review.
 - **Approvals are the user's.** You may record that you read a part (`tbx catalog reviewed`); run `tbx catalog allow` or `deny` only when the user decided.
+
+## Drafting a toolbox with the user
+
+To build or trim a toolbox together with the user ("make a small review kit from design"), use a **draft** instead of editing `toolboxes/`: a private local selection you both revise, which the user saves.
+
+1. **Show the user the view.** Run `tbx draft --view` in the background (it keeps running) and read the `Draft view` link it prints. If your host has a browser the user sees, open the link there; otherwise run `tbx draft --view --open` instead, which opens the user's default browser. The link works once: the page exchanges it for the user's own access. Never click, type or save on that page yourself: what happens there is the user's.
+2. **Open a draft.** `tbx draft '<json>' --json`, one request per call, every request with `"v":1`:
+   `{"v":1,"op":"open","request":"<new id>","collection":"<collection id>","intent":"copy","base":"<toolbox>","target":"<new name>","goal":"<the user's goal, in their words>"}`. The collection id is `id` in its `toolbox-collection.json`. `intent` is `new`, `copy` (a new toolbox from `base`) or `edit` (change `base` itself). Keep the returned `draft` id and `revision`.
+3. **Find and compare.** `find` (`query`, optional `"scope":"candidate"` for cataloged skills not yet imported) returns up to ten matches with ids. `compare` (`ids`) places them beside the draft on the page and changes nothing. `candidate` (`expected`, `candidate`) tells why an unimported skill can or cannot be used.
+4. **Suggest, don't decide.** For any choice the user has not stated, `propose` with `expected` (current revision), a new `request` id, `changes` (`[{"op":"remove","id":"s..."}]` or `add`) and a one-sentence `reason`. The user accepts or dismisses it on the page. **A choice the user makes in chat** ("drop 2 and 4") is also a proposal, with their words as the `reason`: ask them to accept it on the page, which records it as their own choice that later sessions cannot override. `edit` (same fields) applies a change directly but leaves it unprotected: keep it for small steps the user asked you to just do.
+5. **When the user points.** "Number 3" means the third row of the results you are both looking at: `point` with a new `request` id, that result's `view` token, its `ids` in the order shown, and `"at":3` (several rows: `"at":[2,4]`). Pass the returned `focus.token` as `focus` in the `propose` or `edit` that acts on it, with changes that name no `id` (`[{"op":"remove"}]` acts on every row pointed to). A change to the list then refuses it rather than hitting the wrong skill. A refused reference (`stale-view`, `stale-focus`) means the list moved: ask again rather than guess.
+6. **Stay current.** Every change needs `expected`. On `stale`, `resume` (`draft`) and look at what changed before retrying; never resend a change the user's own edit replaced. `protected` and `dismissed` mean the user already decided: do not ask again unless the facts changed.
+7. **Before saving.** `impact` (`draft`, `expected`) lists what the toolbox will contain; `preview` names the exact file it writes. Ask the user to save from the page. Saving, undo, redo, accept, dismiss and discard are the user's, on the page; the command refuses them for you (`forbidden`).
+8. **Another session.** Drafts outlive sessions. `{"v":1,"op":"list"}`, then `resume` returns the goal, selection, the user's choices, open proposals, blockers and `names` for every skill id it mentions.
+
+After a saved toolbox ages, `{"v":1,"op":"maintenance","toolbox":"<name>"}` previews what upstream changes would do to it without changing anything.
 
 ## Finish
 
